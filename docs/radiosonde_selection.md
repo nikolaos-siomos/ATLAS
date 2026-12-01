@@ -59,7 +59,7 @@ An empty database cell leaves the corresponding initialization value unchanged. 
 
 ### Radiosonde distance limit
 
-Database-provided radiosonde defaults are used only when `radiosonde_distance_km` is present and is **at most 100 km**. Exactly 100 km is accepted. A larger or missing distance prevents all three `rsonde_station_*` defaults from being filled. Cloudnet defaults are independent of this distance check.
+Database-provided radiosonde defaults are used only when `radiosonde_distance_km` is present and is **at most 110 km**. Exactly 110 km is accepted. A larger or missing distance prevents all three `rsonde_station_*` defaults from being filled. Cloudnet defaults are independent of this distance check.
 
 The limit applies to database defaults. Explicitly supplied radiosonde settings are preserved even when the database distance exceeds the limit.
 
@@ -68,7 +68,7 @@ For example, the database row for `aky` supplies the Cloudnet ID `antikythera`, 
 The limit is configured near the top of `utils/parse_init_file.py`:
 
 ```python
-MAX_RADIOSONDE_DISTANCE_KM = 100.0
+MAX_RADIOSONDE_DISTANCE_KM = 110.0
 ```
 
 The comparison uses the distance stored in the CSV. In the simplified database this is rounded to the nearest kilometre. Rows without a WMO ID have a blank distance, so they do not supply radiosonde defaults.

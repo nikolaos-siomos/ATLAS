@@ -67,7 +67,7 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
     "detected_wavelength":         {"dtype": float, "default": None, "is_list": True, "category": "optional", "min": 200., "max": 3000.},
     "bins":                        {"dtype": int,   "default": None, "is_list": True, "category": "optional", "min": 512,  "max": 32768},
     "data_acquisition_range":      {"dtype": float, "default": None, "is_list": True, "category": "optional", "min": 0.},
-    "range_resolution":            {"dtype": float, "default": None, "is_list": True, "category": "optional", "min": 1.,  "max": 30.},
+    "range_resolution":            {"dtype": float, "default": None, "is_list": True, "category": "optional", "min": 0.2,  "max": 30.},
     "laser_repetition_rate":       {"dtype": float, "default": None, "is_list": True, "category": "optional", "min": 10., "max": 10000.},
     # "analog_noise_per_bin":        {"dtype": float, "default": 0.22, "is_list": True, "category": "optional", "min": 0.},
     # "analog_noise_scaling_factor": {"dtype": float, "default": 0.7,  "is_list": True, "category": "optional", "min": 0.},

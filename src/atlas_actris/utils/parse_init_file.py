@@ -33,7 +33,7 @@ DISABLED_INIT_DEFAULTS = {"export_hoi_cfg": "0"}
 
 # Maximum distance for database-provided Wyoming station defaults, in km.
 # Explicit init/CLI values are never restricted by this fallback limit.
-MAX_RADIOSONDE_DISTANCE_KM = 100.0
+MAX_RADIOSONDE_DISTANCE_KM = 110.0
 
 
 def fill_meteorological_defaults(
