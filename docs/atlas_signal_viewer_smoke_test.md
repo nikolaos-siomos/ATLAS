@@ -2,8 +2,8 @@
 
 Runs the signal-viewer workflow through the installed `atlas-signal-viewer` CLI and verifies that signal-viewer output files are created.
 
-The dataset must be available in a source checkout or supplied testing-pack
-folder; it is not bundled in the installed PyPI wheel.
+This command uses a dataset folder from the source checkout or an explicitly
+supplied testing-pack path.
 
 ## Usage
 

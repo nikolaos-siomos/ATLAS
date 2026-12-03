@@ -38,3 +38,12 @@ jobs:
           HDF5_USE_FILE_LOCKING: "FALSE"
         run: |
           atlas-test
+
+      - name: Check both test commands from an installed wheel
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m pip wheel --no-deps . --wheel-dir "$RUNNER_TEMP/atlas-wheel"
+          python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/atlas-wheel/atlas_actris-*.whl
+          cd "$RUNNER_TEMP"
+          atlas-test --test template_generation
+          atlas-smoke-test

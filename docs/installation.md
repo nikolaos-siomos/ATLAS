@@ -55,7 +55,7 @@ command from that checkout. Editable mode uses your source files on the next
 run. Restart an open GUI or Python session to pick up changed imported modules.
 Reinstall after changing package metadata, dependencies or console entry points.
 
-The `dev` extra installs pytest. Run all repository tests with:
+ATLAS installs pytest for its test runner. Run the test suite with:
 
 ```bash
 atlas-test
@@ -120,11 +120,12 @@ The equivalent long option is `--ini_file`. See the [quick guide](quick_guide.md
 for preparing data and INIs, and the [CLI guide](atlas_actris_cli_documentation.md)
 for available overrides.
 
-The smoke-test dataset and repository tests are not bundled in a PyPI wheel.
-To run the full smoke test, use a source checkout containing `testing_pack/`:
+A standard installation includes both the test suite and the smoke dataset.
+With the environment active, run either command from any directory:
 
 ```bash
-atlas-smoke-test /path/to/ATLAS/testing_pack
+atlas-test
+atlas-smoke-test
 ```
 
 The installed command can run from any directory when that dataset is available.

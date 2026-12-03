@@ -4,18 +4,18 @@
 
 ## Install and run
 
-From your ATLAS source checkout, install the development dependencies to register the command:
+Run from any directory after installing ATLAS:
 
 ```bash
-python -m pip install -e ".[dev]"
 atlas-test
 ```
 
-Use the environment containing ATLAS and its dependencies. The command invokes pytest through that environment's Python interpreter and returns its exit status, so failures also fail CI jobs.
+A standard installation includes pytest, the test suite, and the smoke dataset.
+The installed suite runs in a temporary workspace using the installed release.
+Desktop GUI checks that create windows are skipped by default.
 
-Desktop GUI checks that create windows are skipped by default, even when a display is available. The remaining GUI/model checks still run.
-
-The `tests/` directory and smoke-test dataset remain in the repository. A PyPI-only installation does not include them. When running elsewhere, point to the checkout:
+An editable installation runs the tests from the source checkout. To select a
+specific checkout, pass:
 
 ```bash
 atlas-test --repo /path/to/atlas_dev

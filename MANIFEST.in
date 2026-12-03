@@ -1,0 +1,12 @@
+include pytest.ini
+recursive-include tests test_*.py *_test.py conftest.py
+recursive-include templates *.ini
+recursive-include docs/generated *.md
+include testing_pack/run_test.py
+include testing_pack/call_atlas_the_179_199_665_20231221.ini
+include testing_pack/configurations/config_file_665_exported.ini
+include testing_pack/settings/settings_file_179_199_665.ini
+include testing_pack/radiosondes/20231221_1527_ecmwf_thessaloniki.nc
+recursive-include testing_pack/179_199_665_20231221 OT*
+prune testing_pack/analysis
+global-exclude *.py[cod]

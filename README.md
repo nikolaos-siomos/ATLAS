@@ -112,14 +112,15 @@ Please make sure the IDE uses the same Python environment where ATLAS was instal
 
 ## Smoke testing
 
-The repository includes a smoke-test dataset in `testing_pack/`; the PyPI wheel
-does not bundle this dataset. This test is intended to confirm that the complete ATLAS command-line workflow still works after code, configuration, or dependency changes.
-
-Run the smoke test directly with:
+The ATLAS package includes the smoke-test dataset. With the ATLAS environment
+active, run this from any directory:
 
 ```bash
-atlas-smoke-test testing_pack
+atlas-smoke-test
 ```
+
+A standard installation runs a temporary copy of the bundled dataset. From a
+source checkout you can pass your own dataset folder as a command argument.
 
 Alternatively, run the portable test script directly:
 
@@ -134,7 +135,7 @@ The smoke test:
 - supplies answers for cache cleanup, stage deletion and stage export,
 - checks that plots, reports, and ASCII files were created.
 
-Generated outputs are written under:
+Within the testing workspace, generated outputs are written under:
 
 ```text
 testing_pack/analysis/
@@ -144,13 +145,7 @@ This folder is ignored by Git and should not be committed.
 
 ## Running the test suite
 
-Install the development dependencies first:
-
-```bash
-python -m pip install -e ".[dev]"
-```
-
-Run the whole repository suite:
+Both a standard installation and an editable installation provide the test suite. Run it with:
 
 ```bash
 atlas-test

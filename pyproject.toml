@@ -1,6 +1,6 @@
 [project]
 name = "atlas_actris"
-version = "1.4.2"
+version = "1.4.3"
 
 authors = [
     { name = "Nikolaos Siomos", email = "nikolaos.siomos@lmu.de" },
@@ -66,6 +66,9 @@ dependencies = [
 
     # DOCX report export
     "python-docx>=1.1.0,<2",
+
+    # Installed atlas-test uses the same suite as a source checkout.
+    "pytest>=8,<9",
 ]
 
 classifiers = [
@@ -85,9 +88,7 @@ docs = [
     "mkdocs-material>=9,<10",
 ]
 
-dev = [
-    "pytest>=8,<9",
-]
+dev = []
 
 [project.urls]
 Homepage = "https://github.com/nikolaos-siomos/ATLAS"

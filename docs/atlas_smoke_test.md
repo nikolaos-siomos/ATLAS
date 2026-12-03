@@ -2,19 +2,17 @@
 
 Runs the repository's ATLAS smoke-test dataset through the main `atlas` CLI and validates that the expected plots, reports, and ASCII products are created.
 
-The `testing_pack/` dataset is distributed with the source checkout, not inside
-the installed PyPI wheel. A PyPI-only installation needs a checkout or a separately
-available testing pack.
-
 ## Usage
 
-From the repository root:
+Run from any directory after installing ATLAS:
 
 ```bash
 atlas-smoke-test
 ```
 
-The command can also be run from another directory, provided the package is installed in the active environment. The test first looks for `./testing_pack`; if that folder is not present, it falls back to the repository-level `testing_pack` associated with the editable installation.
+A standard installation includes the smoke-test dataset and runs a temporary
+copy. With an editable installation, the command first looks for
+`./testing_pack` and then uses the dataset in the ATLAS source checkout.
 
 An explicit testing-pack path can also be supplied:
 
@@ -59,7 +57,7 @@ cache can be deleted during processing. To retain that cache too:
 atlas-smoke-test --keep-output --yes-clean-cache n
 ```
 
-Plots, reports and ASCII outputs are retained when the run succeeds. This is useful when checking plots, reports, cache contents, or a failing intermediate result. Because these files can be large, omit `--keep-output` during routine testing and continuous integration.
+For a bundled run, `--keep-output` prints the workspace path so you can find the outputs. Plots, reports and ASCII outputs are retained when the run succeeds. This is useful when checking plots, reports, cache contents, or a failing intermediate result. Because these files can be large, omit `--keep-output` during routine testing and continuous integration.
 
 ## Longer runs
 
