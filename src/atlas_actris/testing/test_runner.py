@@ -8,6 +8,9 @@ from pathlib import Path
 import subprocess
 import sys
 from typing import Optional, Sequence
+from zipfile import BadZipFile
+
+from ._bundle import BUNDLE_PATH, bundled_workspace
 
 
 def _is_repository(path: Path) -> bool:
@@ -31,7 +34,7 @@ def resolve_repository(requested: Optional[str] = None) -> Path:
     raise ValueError(
         "Cannot find an ATLAS source checkout with tests/. "
         "Run from the repository or use --repo /path/to/atlas_dev. "
-        "The repository tests and integration dataset are not bundled in the installed package."
+        "If you installed a wheel, reinstall ATLAS to restore the bundled tests."
     )
 
 
@@ -65,8 +68,8 @@ def resolve_test(repo: Path, selector: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run all ATLAS repository tests, or selected tests.")
-    parser.add_argument("--repo", help="ATLAS source checkout (otherwise detected automatically).")
+    parser = argparse.ArgumentParser(description="Run the ATLAS test suite or selected tests.")
+    parser.add_argument("--repo", help="Use an ATLAS source checkout instead of the installed suite.")
     parser.add_argument("-t", "--test", action="append", default=[], metavar="TEST",
                         help="Module name, test-file path or pytest node ID; repeat to select several.")
     parser.add_argument("--list", action="store_true", help="List available test modules and exit.")
@@ -81,23 +84,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        repo = resolve_repository(args.repo)
-        files = list_test_files(repo)
-        if not files:
-            raise ValueError(f"No test modules found under {repo / 'tests'}")
-        if args.list:
-            print(f"ATLAS test modules in {repo}:")
-            for path in files:
-                print("  " + path.relative_to(repo).as_posix())
-            return 0
-        targets = [resolve_test(repo, name) for name in args.test] if args.test else ["tests"]
-    except ValueError as exc:
+        if args.repo is None and BUNDLE_PATH.is_file():
+            with bundled_workspace(include_source=True) as workspace:
+                return _run_tests(args, workspace)
+        return _run_tests(args, resolve_repository(args.repo))
+    except (OSError, ValueError, BadZipFile) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+def _run_tests(args, repo):
+    files = list_test_files(repo)
+    if not files:
+        raise ValueError(f"No test modules found under {repo / 'tests'}")
+    if args.list:
+        print(f"ATLAS test modules in {repo}:")
+        for path in files:
+            print("  " + path.relative_to(repo).as_posix())
+        return 0
+    targets = [resolve_test(repo, name) for name in args.test] if args.test else ["tests"]
 
     if importlib.util.find_spec("pytest") is None:
-        print('ERROR: pytest is required. From the repository, run: python -m pip install -e ".[dev]"',
-              file=sys.stderr)
+        install = 'python -m pip install -e ".[dev]"' if _is_repository(repo) else "python -m pip install atlas-actris"
+        print(f"ERROR: pytest is required. Reinstall ATLAS with: {install}", file=sys.stderr)
         return 2
 
     extra = list(args.pytest_args)
@@ -120,10 +131,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     env.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
     print(f"ATLAS test repository: {repo}", flush=True)
     print("Selected tests: " + ", ".join(targets), flush=True)
-    try:
-        return subprocess.run(command, cwd=repo, env=env).returncode
-    except KeyboardInterrupt:
-        return 130
+    return subprocess.run(command, cwd=repo, env=env).returncode
 
 
 if __name__ == "__main__":

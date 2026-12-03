@@ -4,11 +4,14 @@ import argparse
 import os
 import subprocess
 import sys
+from zipfile import BadZipFile
 from pathlib import Path
 from typing import Union
 if __package__:
+    from ._bundle import BUNDLE_PATH, bundled_workspace
     from ._paths import case_output_root, remove_test_outputs
 else:  # Retain direct execution of this script from its installed/source path.
+    from _bundle import BUNDLE_PATH, bundled_workspace
     from _paths import case_output_root, remove_test_outputs
 
 
@@ -24,11 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "testing_pack",
         nargs="?",
-        default="testing_pack",
-        help=(
-            "Path to the testing_pack folder. Default: ./testing_pack; "
-            "if missing, use the ATLAS repository testing_pack."
-        ),
+        help="Path to a custom testing_pack. By default, use the installed or checkout dataset.",
     )
 
     parser.add_argument(
@@ -98,7 +97,7 @@ def resolve_testing_pack(testing_pack: Union[str, Path]) -> Path:
 
 
 def run_smoke_test(
-    testing_pack: Union[str, Path] = "testing_pack",
+    testing_pack: Union[str, Path, None] = None,
     ini: str = DEFAULT_INI_NAME,
     case_name: str = DEFAULT_CASE_NAME,
     keep_output: bool = False,
@@ -107,9 +106,15 @@ def run_smoke_test(
     yes_export_stage: str = "N",
 ) -> int:
     try:
+        if testing_pack is None and BUNDLE_PATH.is_file():
+            with bundled_workspace(keep=keep_output) as workspace:
+                return _run_smoke_test(workspace / "testing_pack", ini, case_name,
+                                       keep_output, timeout, yes_clean_cache, yes_export_stage)
+        if testing_pack is None:
+            testing_pack = "testing_pack"
         return _run_smoke_test(testing_pack, ini, case_name, keep_output, timeout,
                                yes_clean_cache, yes_export_stage)
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, BadZipFile, subprocess.TimeoutExpired) as error:
         print(f"ERROR: Smoke test stopped: {error}", file=sys.stderr)
         return 1
 
@@ -119,11 +124,11 @@ def _run_smoke_test(testing_pack, ini, case_name, keep_output, timeout,
     pack_dir = resolve_testing_pack(testing_pack)
     ini_path = pack_dir / ini
 
-    if not pack_dir.exists():
+    if not pack_dir.is_dir():
         print(f"ERROR: Testing pack does not exist: {pack_dir}", file=sys.stderr)
         return 1
 
-    if not ini_path.exists():
+    if not ini_path.is_file():
         print(f"ERROR: Missing INI file: {ini_path}", file=sys.stderr)
         return 1
 
@@ -143,9 +148,10 @@ def _run_smoke_test(testing_pack, ini, case_name, keep_output, timeout,
     env["ATLAS_DELETE_EXPORTED_ANSWER"] = "N"
     env["ATLAS_EXPORT_STAGE_ANSWER"] = yes_export_stage
 
+    bootstrap = Path(__file__).resolve().parents[1] / "GUI" / "_run_atlas.py"
     try:
         result = subprocess.run(
-            ["atlas", "-i", str(ini_path)],
+            [sys.executable, "-I", str(bootstrap), "-i", str(ini_path)],
             cwd=pack_dir,
             text=True,
             env=env,
