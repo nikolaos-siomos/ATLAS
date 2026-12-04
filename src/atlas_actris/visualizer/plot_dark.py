@@ -245,7 +245,7 @@ def generate_plot(bins_dict, x_dict, y_dict, m_dict, args):
         bins_dict["sm"], x_dict["sm"], y_dict["sm"],
         args["xlims_sm"], args["xlims_range_sm"], args["ylims_sm"],
         "sm_bc", args, disable_x2_label=True,
-        show_stats_region=True, show_background_region=True,
+        show_stats_region="baseline_offset" in args, show_background_region=True,
     )
 
     plot_raw_multi(
@@ -278,8 +278,9 @@ def collect_stats(args):
 
     noise_per_bin_per_shot = args.get(
         "noise_per_bin_per_shot",
-        args.get("noise_per_bin", np.nan),
+        args.get("noise_per_bin"),
     )
+    baseline_offset = args.get("baseline_offset")
 
     bins = int(args.get("bins", 0))
     profiles = int(args.get("profiles", 0))
@@ -289,12 +290,12 @@ def collect_stats(args):
 
     stats_values = [
         f"{args['stats_range'][0]:.1f} - {args['stats_range'][1]:.1f}",
-        f"{args['baseline_offset']:.3e}",
-        f"{noise_per_bin_per_shot:.2e}",
-        str(args["vert_slope_flag"]),
-        str(args["temp_slope_flag"]),
-        str(args["gaussian_noise_flag"]),
-        f"{bins}, {profiles}, {shots}",
+        f"{baseline_offset:.3e}" if baseline_offset is not None else "N/A",
+        f"{noise_per_bin_per_shot:.2e}" if noise_per_bin_per_shot is not None else "N/A",
+        str(args.get("vert_slope_flag", "N/A")),
+        str(args.get("temp_slope_flag", "N/A")),
+        str(args.get("gaussian_noise_flag", "N/A")),
+        f"{bins}, {profiles}, {shots}" if "bins" in args else "N/A",
     ]
     return stats_names, stats_values
 

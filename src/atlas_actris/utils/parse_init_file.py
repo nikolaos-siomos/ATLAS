@@ -23,6 +23,7 @@ from utils.printouts import print_header, endpoint
 from utils.error_classes import ConfigError, CustomWarning
 from typing import Any, Dict, List, Optional, Union, Mapping, Iterable, Sequence
 from utils.cookbook import collect_stages
+from atlas_actris.utils.init_paths import resolve_parent_segments
 
 Number = Union[int, float]
 
@@ -649,13 +650,10 @@ def _ini_root(filepath: str) -> str:
 
 def _path_relative_to_ini_root(path: str, filepath: str) -> str:
     """Resolve a path relative to the call_atlas INI folder if needed."""
-
-    path = _normalize_config_path(path)
-
-    if not os.path.isabs(path):
-        path = os.path.join(_ini_root(filepath), path)
-
-    return os.path.normpath(path)
+    candidate = Path(_normalize_config_path(path))
+    if not candidate.is_absolute():
+        candidate = Path(_ini_root(filepath)) / candidate
+    return str(resolve_parent_segments(candidate))
 
 
 def _resolve_explicit_paths_relative_to_ini(
@@ -1381,10 +1379,9 @@ def _relative_paths_exist_check(parser_args: Dict[str, Any]) -> Dict[str, Any]:
                 parser_args[f"abs_drk_{key}"] = None
 
             if rel_path is not None:
-                rel_path = os.path.normpath(_normalize_config_path(rel_path))
-                parser_args[key] = rel_path
-                path = os.path.normpath(os.path.join(parent_folder, rel_path))
-                path_drk = os.path.normpath(os.path.join(parent_folder, f"drk_{rel_path}"))
+                rel_path = Path(_normalize_config_path(rel_path))
+                parser_args[key] = str(rel_path)
+                path = str(resolve_parent_segments(Path(parent_folder) / rel_path))
 
                 if not os.path.exists(path):
                     raise ConfigError(
@@ -1401,7 +1398,9 @@ def _relative_paths_exist_check(parser_args: Dict[str, Any]) -> Dict[str, Any]:
                 if key == "drk":
                     continue
 
-                if os.path.exists(path_drk):
+                folder, name = os.path.split(path)
+                path_drk = os.path.join(folder, f"drk_{name}")
+                if name and os.path.isdir(path_drk):
                     parser_args[f"abs_drk_{key}"] = path_drk
 
             else:
@@ -2115,7 +2114,9 @@ def override_from_cmd(
 
 def parse_call_atlas_ini(cmd: Mapping[str, Any], debug: bool = False) -> Dict[str, Any]:
 
-    filepath = _normalize_config_path(cmd['ini_file'])
+    # Match the GUI by using the target INI's directory as the base for paths.
+    ini_path = Path(_normalize_config_path(cmd['ini_file']))
+    filepath = str(resolve_parent_segments(ini_path).resolve())
                    
     print_header(f"Parsing the ATLAS initialization file\n{filepath}")
 

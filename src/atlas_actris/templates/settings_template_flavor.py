@@ -983,8 +983,15 @@ SETTINGS_FLAVOR["drk"] = {
         "legacy": {"status": "new", "introduced": "1.0.1", "old_names": [], "old_location": "", "old_names_removed_in": "", "note": ""},
     },
     "far_range_region": {
-        "description": "Far-range interval used for the dark-signal quality check.",
-        "example": "25, _",
+        "description": (
+            "Far-range interval in km on the plotted range or height axis. "
+            "Leave blank to use 25 km and the profile top. If that window has "
+            "fewer than two bins, ATLAS uses a whole-kilometre lower limit "
+            "at least 2 km below the profile top. For profiles spanning 4 km "
+            "or less, the automatic lower limit is 0 km when at least two "
+            "bins are available at or above 0 km."
+        ),
+        "example": "25, 30",
         "legacy": {"status": "new", "introduced": "1.0.1", "old_names": [], "old_location": "", "old_names_removed_in": "", "note": ""},
     },
     "averaging_period": {

@@ -46,7 +46,13 @@ class RawCacheMigrationTests(unittest.TestCase):
         def write_entry(cache_root, meas_key, **kwargs):
             entry = Path(cache_root) / meas_key
             (entry / "data.zarr").mkdir(parents=True)
-            codec.write_metadata({"mtype": kwargs["meas_type"]}, entry / "metadata.json")
+            metadata = {
+                "system_info": kwargs["system_info"],
+                "channel_info": kwargs["channel_info"],
+                "time_info": kwargs["time_info"],
+                "mtype": kwargs["meas_type"],
+            }
+            codec.write_metadata(metadata, entry / "metadata.json")
         scope["_write_cache_entry"] = Mock(side_effect=write_entry)
         scope["_read_cache_entry"] = Mock(return_value=self.fixture + ("nrm",))
 
@@ -99,6 +105,31 @@ class RawCacheMigrationTests(unittest.TestCase):
         (self.output / "cache/source_manifest.json").write_text("invalid json")
         self.run_reader()
         self.reader.assert_called_once()
+
+    def test_rebuild_and_reopen_cache_under_linked_output_folder(self):
+        output_alias = self.folder / "linked output"
+        try:
+            output_alias.symlink_to(self.output, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Cannot create a directory symlink: {error}")
+        self.config["output_folder"] = str(output_alias)
+        self.scope["_read_cache_entry"] = self.cache._read_cache_entry
+        self.scope["validate_zarr_store"] = codec.validate_zarr_store
+        self.scope["read_metadata"] = codec.read_metadata
+        shots = Mock()
+        shots.compute.return_value = self.fixture[4]
+        open_zarr = Mock(return_value={"signal": self.fixture[3], "shots": shots})
+        self.scope["xr"] = SimpleNamespace(open_zarr=open_zarr)
+
+        profiles, metadata = self.run_reader()
+        self.assertEqual(profiles, {"ray": self.fixture[3]})
+        self.assertEqual(metadata["shots"], {"ray": self.fixture[4]})
+        self.reader.assert_called_once()
+        open_zarr.assert_called_once_with(self.output / "cache/ray/data.zarr", consolidated=False)
+
+        self.reader.reset_mock()
+        self.assertEqual(self.run_reader(), (profiles, metadata))
+        self.reader.assert_not_called()
 
 
 if __name__ == "__main__":

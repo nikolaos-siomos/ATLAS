@@ -418,8 +418,9 @@ def generate_dark(
                 
                 zero_bin = get_zero_bin(ch_info)
             
-                if channel_settings['far_range_region'][1] is None:
-                    channel_settings['far_range_region'][1] = float(x_dict['av'][-1].values)
+                channel_settings["far_range_region"] = _resolve_far_range_region(
+                    x_dict["bc"], channel_settings["far_range_region"]
+                )
                 
                 # Slice the reconstructed averaged signal over the statistics
                 # region. Its regional mean is used as the baseline offset,
@@ -464,7 +465,7 @@ def generate_dark(
                     {
                         **system_info_d,
                         **ch_info_d,
-                        **settings,
+                        **channel_settings,
                         "atlas_channel_id": ch,
                         "ATLAS_version": __version__,
                         "QA_test_ID": key,
@@ -868,8 +869,8 @@ def calculate_statistics(
         stats = {}
 
     av_vals = _to_numpy(av).astype(float)
-    ra_vals = _to_numpy(ra).astype(float).squeeze()
-    ranges_vals = _to_numpy(ranges).astype(float).squeeze()
+    ra_vals = np.atleast_1d(_to_numpy(ra).astype(float).squeeze())
+    ranges_vals = np.atleast_1d(_to_numpy(ranges).astype(float).squeeze())
 
     if av_vals.ndim not in (1, 2):
         raise ValueError(
@@ -877,9 +878,11 @@ def calculate_statistics(
             f"one- or two-dimensional, got {av_vals.shape}."
         )
     if not np.any(np.isfinite(av_vals)):
-        raise ValueError(
-            "The averaged signal contains no finite values in the statistics region."
+        CustomWarning(
+            "The averaged dark signal has no finite samples in stats_range. "
+            "Statistics will be unavailable for this channel."
         )
+        return stats
 
     if ra_vals.ndim != 1:
         raise ValueError(
@@ -1037,6 +1040,28 @@ def raw_lims(sig, bins, ranges, region):
     ylims = [mean_y - 3.3 * y_edge, mean_y + 3.3 * y_edge]
     
     return(xlims_bins, xlims_range, ylims)
+
+def _resolve_far_range_region(coordinate, region):
+    """Resolve the automatic far-range window on the plotted coordinate in km."""
+    lower, upper = region
+    if upper is not None:
+        return [lower, upper]
+
+    values = _to_numpy(coordinate).astype(float).squeeze()
+    finite = values[np.isfinite(values)]
+    if finite.size < 2:
+        raise ValueError("The far-range plot requires at least two finite coordinates.")
+
+    upper = float(finite.max())
+    if lower is not None and np.count_nonzero(finite >= lower) < 2:
+        second_highest = np.partition(finite, -2)[-2]
+        profile_start = max(0.0, float(finite.min()))
+        if upper - profile_start <= 4.0 and second_highest >= 0.0:
+            lower = 0.0
+        else:
+            lower = float(np.floor(min(upper - 2.0, second_highest)))
+    return [lower, upper]
+
 
 def _coordinate_window_indices(coordinate, lower, upper, name):
     """Return inclusive indices for an explicitly requested coordinate window."""

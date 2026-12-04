@@ -346,8 +346,11 @@ def _read_cache_entry(cache_root: str, meas_key: str) -> Tuple[Any, Any, Any, xr
     if not _cache_entry_exists(cache_root, meas_key):
         raise FileReaderError(f"Raw lidar cache entry is missing or incomplete for {meas_key}")
 
-    signal_path = checked_reference(cache_root, os.path.relpath(_cache_signal_path(cache_root, meas_key), cache_root))
-    metadata_path = checked_reference(cache_root, os.path.relpath(_cache_metadata_path(cache_root, meas_key), cache_root))
+    # Build references relative to the cache so aliases of its root do not
+    # introduce parent traversal when the validator resolves the root.
+    entry_key = _safe_cache_key(meas_key)
+    signal_path = checked_reference(cache_root, f"{entry_key}/data.zarr")
+    metadata_path = checked_reference(cache_root, f"{entry_key}/metadata.json")
     validate_zarr_store(signal_path)
     metadata = read_metadata(metadata_path)
     if not isinstance(metadata, dict) or not {"system_info", "channel_info", "time_info", "mtype"}.issubset(metadata):

@@ -3,13 +3,18 @@ import math
 import ntpath
 import os
 import re
+import sys
 from pathlib import Path
 if __package__:
     from .gui_common import IniDocument, Setting, atomic_write
     from .schema_loader import Unresolved, display
 else:
+    source_root = str(Path(__file__).resolve().parents[2])
+    if source_root not in sys.path:
+        sys.path.insert(0, source_root)
     from gui_common import IniDocument, Setting, atomic_write
     from schema_loader import Unresolved, display
+from atlas_actris.utils.init_paths import resolve_parent_segments
 
 
 def normalize_value(field, raw):
@@ -229,7 +234,9 @@ def linked_ini_path(call_path, value, default_name):
                              "{!r}. Use a local mount path or relative path.".format(value))
         value = value.replace("\\", "/")
     path = Path(value).expanduser()
-    return Path(os.path.abspath(str(path if path.is_absolute() else call_path.parent / path)))
+    if not path.is_absolute():
+        path = call_path.parent.absolute() / path
+    return resolve_parent_segments(path)
 
 
 def load_call_atlas_file(path, schemas):
