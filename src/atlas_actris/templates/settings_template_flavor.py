@@ -73,8 +73,11 @@ SETTINGS_FLAVOR = {'qck': {'t_lims': {'description': 'Time limits used in the pl
                                'old_location': '',
                                'old_names_removed_in': '',
                                'note': ''}},
-         'y_max_zone': {'description': 'Zone used to define or display the maximum '
-                                       'signal range.',
+         'y_max_zone': {'description': 'Range or height interval in km used to set '
+                                       'the automatic upper color limit from the '
+                                       'maximum of the temporal mean plus twice the '
+                                       'temporal standard deviation after vertical '
+                                       'smoothing.',
                         'example': '0.2, 1.0',
                         'legacy': {'status': '',
                                    'introduced': '',
@@ -284,8 +287,11 @@ SETTINGS_FLAVOR = {'qck': {'t_lims': {'description': 'Time limits used in the pl
                                     'old_location': '',
                                     'old_names_removed_in': '',
                                     'note': ''}},
-              'y_max_zone': {'description': 'Zone used to define or display the '
-                                            'maximum signal range.',
+              'y_max_zone': {'description': 'Range or height interval in km used to set '
+                                            'the automatic upper color limit from the '
+                                            'maximum of the temporal mean plus twice the '
+                                            'temporal standard deviation after '
+                                            'vertical smoothing.',
                              'example': '0.2, 1.0',
                              'legacy': {'status': '',
                                         'introduced': '',

@@ -72,6 +72,7 @@ from processor.signal_gluing import (
 
 from processor.pol_cal_calculations import (
     compute_gain_ratio,
+    compute_mean_gain_ratio,
     compute_calibration_factor,
     compute_calibrated_ratio,
     compute_mean_calibrated_ratio,
@@ -240,7 +241,11 @@ class Processor():
                 },
             "gain_ratio": {
                 "function": compute_gain_ratio,
-                "header": "Calculating gain ratios for pcb_x45 and pcb_aux_x45",
+                "header": "Calculating time-resolved gain ratios for pcb_x45 and pcb_aux_x45",
+                },
+            "gain_ratio_mean": {
+                "function": compute_mean_gain_ratio,
+                "header": "Calculating mean gain ratios for pcb_x45 and pcb_aux_x45",
                 },
             "calibration_factor": {
                 "function": compute_calibration_factor,

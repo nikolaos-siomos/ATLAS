@@ -12,6 +12,9 @@ from utils.error_classes import CustomWarning
 from processor.channel_validation import calibration_pair_ids, resolve_measurement
 
 
+GAIN_RATIO_MEASUREMENTS = ("pcb_p45", "pcb_m45", "pcb_aux_p45", "pcb_aux_m45")
+
+
 def make_ratio_id(ch_r, ch_t, type_index):
     """
     Build an 8-character ratio_id from a reflected/transmitted channel pair.
@@ -87,57 +90,6 @@ def replace_ratio_id_type(pair_id: str, old_type_index: str, new_type_index: str
         )
 
     return f"{pair_id[:5]}{new_type_index}{pair_id[6:]}"
-
-
-def mean_in_region(
-    da: xr.DataArray,
-    z: xr.DataArray,
-    averaging_range,
-) -> xr.DataArray:
-    """Average a DataArray over bins inside the averaging_range."""
-
-    z_min, z_max = averaging_range
-    mask = (z >= 1E3 * z_min) & (z <= 1E3 * z_max)
-    return da.where(mask).mean("bins", skipna=True)
-
-
-def sem_in_region(
-    da: xr.DataArray,
-    z: xr.DataArray,
-    averaging_range,
-) -> xr.DataArray:
-    """
-    Average an error DataArray over bins and convert it to SEM.
-
-    This assumes da_error is already the per-bin uncertainty of the ratio.
-    """
-
-    z_min, z_max = averaging_range
-    mask = (z >= 1E3 * z_min) & (z <= 1E3 * z_max)
-
-    da_sel = da.where(mask)
-    n_bins = da_sel.notnull().sum("bins")
-
-    return da_sel.std("bins", skipna=True) / np.sqrt(n_bins)
-
-# def sem_in_region(
-#     da_error: xr.DataArray,
-#     z: xr.DataArray,
-#     averaging_range,
-# ) -> xr.DataArray:
-#     """
-#     Average an error DataArray over bins and convert it to SEM.
-
-#     This assumes da_error is already the per-bin uncertainty of the ratio.
-#     """
-
-#     z_min, z_max = averaging_range
-#     mask = (z >= 1E3 * z_min) & (z <= 1E3 * z_max)
-
-#     da_sel = da_error.where(mask)
-#     n_bins = da_sel.notnull().sum("bins")
-
-#     return da_sel.mean("bins", skipna=True) / np.sqrt(n_bins)
 
 
 def channels_to_pairs(
@@ -625,7 +577,7 @@ def _numeric_parameter(
     """Read a numeric parameter row from pol_cal_info for selected pairs."""
 
     if parameter in pci.parameters.values:
-        out = pci.sel(parameters=parameter, pair=pair_ids).astype("float64")
+        out = pci.sel(parameters=parameter, pair=pair_ids, drop=True).astype("float64")
     elif default is not None:
         out = xr.DataArray(
             np.full(len(pair_ids), default, dtype="float64"),
@@ -1242,6 +1194,15 @@ def epsilon_angle(
     return epsilon.rename("epsilon")
 
 
+def _epsilon_error(p45, m45, p45_error, m45_error):
+    """Propagate independent gain-ratio errors through epsilon at kappa = 1."""
+    p = np.sqrt(p45)
+    m = np.sqrt(m45)
+    root_sum = p + m
+    psi = (p - m) / root_sum
+    psi_error = np.hypot(m * p45_error / p, p * m45_error / m) / root_sum**2
+    return np.rad2deg(0.5 * psi_error / np.sqrt(1.0 - psi**2))
+
 
 def add_parameters(
     info: xr.DataArray,
@@ -1255,33 +1216,107 @@ def add_parameters(
     return info
 
 
-def add_region_stats_to_info(
+def _regional_signal_means(r, t, u_r, u_t, z_r, z_t, ref_r, ref_t,
+                           *, lower, upper, fallback_to_signal):
+    """Reduce one pair on the reflected grid, using native-bin errors."""
+    take_r = np.flatnonzero(
+        np.isfinite(r) & np.isfinite(z_r) & (z_r >= lower) & (z_r <= upper)
+    )
+    take_t = np.flatnonzero(np.isfinite(z_t))
+    if not take_r.size or not take_t.size:
+        return (np.nan,) * 4
+
+    coordinates = z_t[take_t]
+    if np.any(np.diff(coordinates) <= 0):
+        return (np.nan,) * 4
+    z = z_r[take_r]
+    right = np.minimum(np.searchsorted(coordinates, z), coordinates.size - 1)
+    left = np.where(coordinates[right] == z, right, np.maximum(0, right - 1))
+    lower_t, upper_t = coordinates[left], coordinates[right]
+    span = upper_t - lower_t
+    fraction = np.divide(z - lower_t, span, out=np.zeros_like(z, dtype=float), where=span != 0)
+    left, right = take_t[left], take_t[right]
+    valid = (z >= lower_t) & (z <= upper_t) & np.isfinite(t[left]) & np.isfinite(t[right])
+    common = valid & np.isfinite(ref_r[take_r]) & np.isfinite(ref_t[left]) & np.isfinite(ref_t[right])
+    if not fallback_to_signal or common.any():
+        valid = common
+    n_bins = np.count_nonzero(valid)
+    if not n_bins:
+        return (np.nan,) * 4
+
+    take_r = take_r[valid]
+    left, right, fraction = left[valid], right[valid], fraction[valid]
+    # Accumulate interpolation weights before propagating uncertainty. A native
+    # T sample used at several R positions is still one independent input.
+    weights = np.bincount(left, weights=1 - fraction, minlength=t.size)
+    weights += np.bincount(right, weights=fraction, minlength=t.size)
+    used = weights > 0
+    weights = weights[used] / n_bins
+    return (
+        float(np.mean(r[take_r], dtype=float)),
+        float(np.dot(weights, t[used])),
+        float(np.linalg.norm(u_r[take_r]) / n_bins),
+        float(np.linalg.norm(weights * u_t[used])),
+    )
+
+
+def _quotient_uncertainty(numerator, numerator_error, denominator, denominator_error):
+    """First-order uncertainty of a quotient with independent inputs."""
+    return np.hypot(numerator_error / denominator,
+                    (numerator / denominator) * (denominator_error / denominator))
+
+
+def regional_signal_ratio(
+    signals: xr.DataArray,
+    errors: Optional[xr.DataArray],
+    vertical_scale: xr.DataArray,
     info: xr.DataArray,
-    values: xr.DataArray,
-    z_pair: xr.DataArray,
     averaging_range,
-    ratio_type: str,
-) -> xr.DataArray:
-    """Add regional mean, regional SEM, and ratio_type to pol_cal_info."""
-
-    mean = mean_in_region(
-        da=values,
-        z=z_pair,
-        averaging_range=averaging_range,
+    reference: Optional[xr.DataArray] = None,
+    fallback_to_signal: bool = False,
+) -> Tuple[xr.DataArray, xr.DataArray]:
+    """Average each channel on common regional support, then form its ratio."""
+    ch_r, ch_t = _read_channels_from_info(info)
+    signals = _drop_singleton_time(signals)
+    if errors is None:
+        errors = xr.full_like(signals, np.nan, dtype=float)
+    else:
+        errors = _drop_singleton_time(errors)
+    if reference is None:
+        reference = signals
+    else:
+        reference = _drop_singleton_time(reference).reindex_like(signals)
+    arrays = [
+        channels_to_pairs(source.sel(channel=channels), info).reset_coords(drop=True)
+        for source in (signals, errors, vertical_scale, reference)
+        for channels in (ch_r, ch_t)
+    ]
+    lower, upper = (1E3 * bound for bound in averaging_range)
+    r, t, u_r, u_t = xr.apply_ufunc(
+        _regional_signal_means, *arrays,
+        input_core_dims=[["bins"]] * len(arrays),
+        output_core_dims=[[]] * 4,
+        vectorize=True,
+        dask="parallelized",
+        dask_gufunc_kwargs={"allow_rechunk": True},
+        output_dtypes=[float] * 4,
+        kwargs=dict(lower=lower, upper=upper, fallback_to_signal=fallback_to_signal),
     )
+    t = t.where(t != 0)
+    return r / t, _quotient_uncertainty(r, u_r, t, u_t)
 
-    sem = sem_in_region(
-        da=values,
-        z=z_pair,
-        averaging_range=averaging_range,
-    )
 
+def add_scalar_pair_stats(info, mean, uncertainty=None):
+    """Store regional results with the existing metadata field names."""
+    rows = {"mean": mean.reset_coords(drop=True)}
+    if uncertainty is not None:
+        rows["sem"] = uncertainty.reset_coords(drop=True)
+    stats = xr.Dataset(rows).compute()
     return add_parameters(
         info,
         {
-            "mean": mean,
-            "sem": sem,
-            "ratio_type": ratio_type,
+            **{name: stats[name] for name in rows},
+            "scalar_method": "ratio_of_regional_mean_signals",
         },
     )
 
@@ -1417,18 +1452,10 @@ def mean_gain_ratio_from_profiles(
         info=info,
     )
 
-    z_pair = channels_to_pairs(
-        vertical_scale[qa_test].sel(channel=ch_r),
-        info,
+    mean, uncertainty = regional_signal_ratio(
+        profiles[qa_test], profile_errors[qa_test], vertical_scale[qa_test], info, averaging_range
     )
-
-    info = add_region_stats_to_info(
-        info=info,
-        values=ratio,
-        z_pair=z_pair,
-        averaging_range=averaging_range,
-        ratio_type="gain_ratio",
-    )
+    info = add_scalar_pair_stats(info, mean, uncertainty)
 
     return ratio, ratio_error, info
 
@@ -1459,7 +1486,6 @@ def build_combined_gain_ratio(
     target_key: str,
     p45_key: str,
     m45_key: str,
-    averaging_range,
 ) -> Optional[Tuple[xr.DataArray, xr.DataArray, xr.DataArray]]:
     """Build combined pcb/pcb_aux eta_s from +45 and -45 gain ratios."""
 
@@ -1541,20 +1567,20 @@ def build_combined_gain_ratio(
         ratio_type="gain_ratio",
     )
 
-    epsilon = epsilon_angle(
-        eta_p45=ratio_p45.assign_coords(pair=gain_ids),
-        eta_m45=ratio_m45.assign_coords(pair=gain_ids),
-        kappa=1.0,
-    )
-
+    p45_mean = _numeric_parameter(info_p45, "mean", gain_ids)
+    m45_mean = _numeric_parameter(info_m45, "mean", gain_ids)
+    valid = (p45_mean > 0) & (m45_mean > 0)
+    p45_mean, m45_mean = p45_mean.where(valid), m45_mean.where(valid)
+    p45_sem = _numeric_parameter(info_p45, "sem", gain_ids)
+    m45_sem = _numeric_parameter(info_m45, "sem", gain_ids)
+    mean = np.sqrt(p45_mean * m45_mean)
+    uncertainty = _product_sqrt_error(p45_mean, p45_sem, m45_mean, m45_sem, mean)
+    info = add_scalar_pair_stats(info, mean, uncertainty)
     info = add_parameters(
         info,
         {
-            "mean": mean_in_region(eta_s, z_pair_p45, averaging_range),
-            "sem": sem_in_region(eta_s, z_pair_p45, averaging_range),
-            "epsilon": mean_in_region(epsilon, z_pair_p45, averaging_range),
-            "epsilon_error": sem_in_region(epsilon, z_pair_p45, averaging_range),
-            "ratio_type": "gain_ratio",
+            "epsilon": epsilon_angle(p45_mean, m45_mean),
+            "epsilon_error": _epsilon_error(p45_mean, m45_mean, p45_sem, m45_sem),
         },
     )
 
@@ -1600,12 +1626,19 @@ def calibration_factor_products(
     eta = eta_s_f / K
     eta_error = eta_s_f_error / np.abs(K)
 
+    gain_mean = _numeric_parameter(pci_gain, "mean", gain_ids)
+    gain_uncertainty = _numeric_parameter(pci_gain, "sem", gain_ids)
+    filtered_mean = gain_mean / trans_ratio
+    filtered_uncertainty = gain_uncertainty / np.abs(trans_ratio)
+
     return [
         {
             "ratio_type": "eta_s_f",
             "pair_ids": eta_s_f_ids,
             "values": eta_s_f,
             "errors": eta_s_f_error,
+            "mean": filtered_mean,
+            "uncertainty": filtered_uncertainty,
             "ch_r": ch_r,
             "ch_t": ch_t,
         },
@@ -1614,6 +1647,8 @@ def calibration_factor_products(
             "pair_ids": eta_ids,
             "values": eta,
             "errors": eta_error,
+            "mean": filtered_mean / K,
+            "uncertainty": filtered_uncertainty / np.abs(K),
             "ch_r": ch_r,
             "ch_t": ch_t,
         },
@@ -1660,7 +1695,7 @@ def inherit_pcb_coordinate_entries(
     )
 
 
-def compute_gain_ratio(
+def compute_mean_gain_ratio(
     processing_info: Dict[str, Any],
     input_data: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Dict[str, Any]]:
@@ -1675,10 +1710,9 @@ def compute_gain_ratio(
         output_data["profile_mean"], output_data["pol_cal_info"], caller_info
     )
     caller_info.setdefault("_channel_validation", {})["calibration_pairs"] = active_pairs
-    individual_tests = ["pcb_p45", "pcb_m45", "pcb_aux_p45", "pcb_aux_m45"]
     combined_tests = {"pcb": ("pcb_p45", "pcb_m45"), "pcb_aux": ("pcb_aux_p45", "pcb_aux_m45")}
 
-    for qa_test in individual_tests:
+    for qa_test in GAIN_RATIO_MEASUREMENTS:
         group = "pcb_aux" if qa_test.startswith("pcb_aux") else "pcb"
         if not active_pairs[group]:
             continue
@@ -1715,7 +1749,6 @@ def compute_gain_ratio(
             target_key=target_key,
             p45_key=p45_key,
             m45_key=m45_key,
-            averaging_range=averaging_range,
         )
 
         if product is None:
@@ -1730,7 +1763,39 @@ def compute_gain_ratio(
             m45_key=m45_key,
         )
 
-    print_entry("Gain ratio calculation complete!")
+    print_entry("Mean gain ratio calculation complete!")
+    return output_data
+
+
+def compute_gain_ratio(
+    processing_info: Dict[str, Any],
+    input_data: Dict[str, Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """Compute time-resolved ratios within each calibration exposure."""
+    output_data = shallow_copy(input_data)
+    _ensure_pol_cal_output_dicts(output_data)
+    caller_info = processing_info["caller_info"]
+    profiles = output_data.get("profile", {})
+    errors = output_data.get("profile_error", {})
+    for qa_test in GAIN_RATIO_MEASUREMENTS:
+        info = output_data["pol_cal_info"].get(qa_test)
+        if info is None:
+            continue
+        gain_ids = _select_pairs_by_type(info, "gain_ratio")
+        if not gain_ids:
+            continue
+        source = resolve_measurement(qa_test, profiles, caller_info)
+        if source is None or source not in errors:
+            continue
+
+        info = info.sel(pair=gain_ids)
+        ch_r, ch_t = _read_channels_from_info(info)
+        ratio, uncertainty = ratio_from_channel_pairs(
+            profiles[source], errors[source], ch_r, ch_t, info, average_time=False
+        )
+        store_pol_cal_product(output_data, qa_test, ratio, uncertainty, mean=False)
+
+    print_entry("Time-resolved gain ratio calculation complete!")
     return output_data
 
 
@@ -1741,10 +1806,6 @@ def compute_calibration_factor(
     """Compute eta_s_f and eta from combined pcb/pcb_aux mean gain ratios."""
 
     output_data = shallow_copy(input_data)
-    vertical_scale = output_data[processing_info["caller_info"]["vertical_scale"]]
-    averaging_range = processing_info["settings_info"]["pcb"]["calibration_region"]
-
-    vertical_reference = {"pcb": "pcb_p45", "pcb_aux": "pcb_aux_p45"}
 
     for target_key in ["pcb", "pcb_aux"]:
         if target_key not in output_data["pol_cal_ratio_mean"]:
@@ -1767,21 +1828,6 @@ def compute_calibration_factor(
         eta_s, eta_s_error = _drop_singleton_time_from_pair(eta_s, eta_s_error)
         products = calibration_factor_products(eta_s, eta_s_error, pci_gain, gain_ids)
 
-        z_pair_gain = None
-        z_source = vertical_reference[target_key]
-
-        if z_source in vertical_scale:
-            ch_r, _ = _read_channels_from_info(pci_gain)
-            z_pair_gain = channels_to_pairs(
-                vertical_scale[z_source].sel(channel=ch_r),
-                pci_gain,
-            )
-        else:
-            CustomWarning(
-                f"No vertical scale reference found for {target_key}; "
-                "eta_s_f/eta mean and sem will not be added."
-            )
-
         for product in products:
             pair_ids = product["pair_ids"]
             ratio_type = product["ratio_type"]
@@ -1796,16 +1842,11 @@ def compute_calibration_factor(
                 ratio_type=ratio_type,
             )
 
-            if z_pair_gain is not None:
-                info = add_region_stats_to_info(
-                    info=info,
-                    values=values,
-                    z_pair=z_pair_gain.assign_coords(pair=pair_ids),
-                    averaging_range=averaging_range,
-                    ratio_type=ratio_type,
-                )
-            else:
-                info = add_parameter(info, name="ratio_type", values=ratio_type)
+            info = add_scalar_pair_stats(
+                info,
+                product["mean"].assign_coords(pair=pair_ids),
+                product["uncertainty"].assign_coords(pair=pair_ids),
+            )
 
             store_pol_cal_mean_product(output_data, target_key, values, errors, info)
 
@@ -2124,11 +2165,37 @@ def build_vldr_product(
     return vldr, vldr_error, info, ch_r_found, ch_t_found
 
 
+def _molecular_backscatter(output_data, qa_alias):
+    profile = output_data.get("molecular", output_data.get("molec", {})).get(qa_alias)
+    if profile is not None and "opto_parameters" in profile.dims:
+        profile = profile.sel(opto_parameters="atten_bsc", drop=True)
+    return profile
+
+
+def _regional_rayleigh_product(output_data, qa_alias, info, signals, errors, scale, region):
+    """Apply calibration and G/H to the ratio of regional signal means."""
+    raw_ratio, raw_error = regional_signal_ratio(
+        signals, errors, scale, info, region,
+        reference=_molecular_backscatter(output_data, qa_alias),
+        fallback_to_signal=True,
+    )
+    ch_r, ch_t = _read_channels_from_info(info)
+    pair_ids = info.pair.values
+    eta, eta_error = _find_eta_for_pairs(output_data, ch_r, ch_t, pair_ids)
+    eta = eta.where(eta != 0)
+    calibrated = raw_ratio / eta
+    uncertainty = _quotient_uncertainty(raw_ratio, raw_error, eta, eta_error)
+    gh = {name: _numeric_parameter(info, name, pair_ids)
+          for name in ("G_R", "G_T", "H_R", "H_T")}
+    return _GH_correct_ratio(calibrated, uncertainty, **gh)
+
+
 def add_vldr_residual_to_info(
     processing_info: Dict[str, Any],
     output_data: Dict[str, Dict[str, Any]],
     info: xr.DataArray,
     vldr_mean: xr.DataArray,
+    vldr_uncertainty: xr.DataArray,
     qa_test: str,
 ) -> xr.DataArray:
     """Add vldr_residual and sr_limit rows if matching MLDR info exists."""
@@ -2160,7 +2227,11 @@ def add_vldr_residual_to_info(
         .rename("mldr_mean")
     )
 
-    residual = (vldr_mean - mldr_mean) / (1.0 - vldr_mean * mldr_mean)
+    denominator = 1.0 - vldr_mean * mldr_mean
+    denominator = denominator.where(denominator != 0)
+    residual = (vldr_mean - mldr_mean) / denominator
+    # Atmospheric model uncertainty is not currently available from MLDR.
+    residual_uncertainty = np.abs((1.0 - mldr_mean**2) / denominator**2) * vldr_uncertainty
 
     err_p = processing_info["settings_info"]["pcb"].get(
         "pldr_error_threshold",
@@ -2180,6 +2251,7 @@ def add_vldr_residual_to_info(
         info,
         {
             "vldr_residual": residual,
+            "vldr_residual_sem": residual_uncertainty.reset_coords(drop=True),
             "sr_limit": sr_limit,
         },
     )
@@ -2227,16 +2299,11 @@ def compute_mean_calibrated_ratio(
     if product is None:
         return output_data
 
-    ratio, ratio_error, info, ch_r_found, _ = product
-    z_pair = channels_to_pairs(vertical_scale[qa_alias].sel(channel=ch_r_found), info)
-
-    info = add_region_stats_to_info(
-        info=info,
-        values=ratio,
-        z_pair=z_pair,
-        averaging_range=averaging_range,
-        ratio_type="calibrated_ratio",
+    ratio, ratio_error, info, _, _ = product
+    mean, uncertainty = _regional_rayleigh_product(
+        output_data, qa_alias, info, sig, sig_err, vertical_scale[qa_alias], averaging_range
     )
+    info = add_scalar_pair_stats(info, mean, uncertainty)
 
     store_pol_cal_mean_product(output_data, qa_store, ratio, ratio_error, info)
 
@@ -2340,25 +2407,18 @@ def compute_mean_vldr(
     if product is None:
         return output_data
 
-    ratio, ratio_error, info, ch_r_found, _ = product
-    z_pair = channels_to_pairs(vertical_scale[qa_alias].sel(channel=ch_r_found), info)
-
-    vldr_mean = mean_in_region(ratio, z_pair, averaging_range)
-    vldr_sem = sem_in_region(ratio, z_pair, averaging_range)
-
-    info = add_parameters(
-        info,
-        {
-            "mean": vldr_mean,
-            "sem": vldr_sem,
-            "ratio_type": "vldr",
-        },
+    ratio, ratio_error, info, _, _ = product
+    mean, uncertainty = _regional_rayleigh_product(
+        output_data, qa_alias, info, sig, sig_err, vertical_scale[qa_alias], averaging_range
     )
+    info = add_scalar_pair_stats(info, mean, uncertainty)
+    pair_ids = info.pair.values
     info = add_vldr_residual_to_info(
         processing_info=processing_info,
         output_data=output_data,
         info=info,
-        vldr_mean=vldr_mean,
+        vldr_mean=_numeric_parameter(info, "mean", pair_ids),
+        vldr_uncertainty=_numeric_parameter(info, "sem", pair_ids),
         qa_test=qa_store,
     )
 
@@ -2439,8 +2499,8 @@ def compute_mldr(
         output_data["molecular_ratio"]["ray"]
         output_data["molecular_info"]["ray"]
 
-    No random error is calculated or stored.  The regional mean is stored in
-    molecular_info; no sem row is added.
+    The ratio of regional molecular signal means is stored in molecular_info.
+    No model uncertainty is available for this product.
     """
 
     output_data = shallow_copy(input_data)
@@ -2457,10 +2517,10 @@ def compute_mldr(
     if qa_test_alias is None:
         return output_data
 
-    molec_store = output_data.get("molecular", output_data.get("molec", {}))
+    molec = _molecular_backscatter(output_data, qa_test_alias)
     pol_cal_info = output_data.get("pol_cal_info", {})
 
-    if qa_test_alias not in molec_store:
+    if molec is None:
         print_entry("MLDR calculation skipped: no ray molecular profiles found.")
         return output_data
     if qa_test_alias not in vertical_scale:
@@ -2471,9 +2531,6 @@ def compute_mldr(
         print_entry(f"MLDR calculation skipped: no {qa_store} pol_cal_info found.")
         return output_data
 
-    molec = molec_store[qa_test_alias]
-    if "opto_parameters" in molec.dims:
-        molec = molec.sel(opto_parameters="atten_bsc")
     z = vertical_scale[qa_test_alias]
 
     if "channel" not in molec.dims:
@@ -2556,17 +2613,13 @@ def compute_mldr(
         H_T=H_T,
     )
 
-    z_r = z.sel(channel=ch_r)
-    z_pair = channels_to_pairs(z_r, mldr_info)
-
-    mldr_m_bins = mean_in_region(
-        da=mldr,
-        z=z_pair,
-        averaging_range=processing_info["settings_info"]["pcb"]["rayleigh_region"],
+    regional_ratio, _ = regional_signal_ratio(
+        molec, None, z, mldr_info,
+        processing_info["settings_info"]["pcb"]["rayleigh_region"],
+        reference=output_data.get("profile_mean", {}).get(qa_test_alias),
     )
-
-    mldr_info = add_parameter(mldr_info, name="mean", values=mldr_m_bins)
-    mldr_info = add_parameter(mldr_info, name="ratio_type", values="mldr")
+    regional_mldr = _GH_correct_values(regional_ratio / eta, G_R, G_T, H_R, H_T)
+    mldr_info = add_scalar_pair_stats(mldr_info, regional_mldr)
 
     output_data["molecular_ratio"][qa_store] = append_or_replace_pairs(
         output_data["molecular_ratio"].get(qa_store),

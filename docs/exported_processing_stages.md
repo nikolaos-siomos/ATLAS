@@ -36,6 +36,32 @@ Here `output_folder` is the actual ATLAS output directory, which may differ from
 both the raw-data folder and the folder containing the INIs. See the
 [GUI documentation](atlas_gui.md) for its export and cleanup controls.
 
+## Polarization calibration outputs
+
+Export `pol_cal_complete` to get the accumulated pair products.
+`gain_ratio_generated_mean` calculates the ±45° and combined ratios from
+time-averaged signals. Its per-bin profiles are in `pol_cal_ratio_mean` and
+its regional scalars are in `pol_cal_info`. These results are the input to
+`calibration_factor_generated`, which adds the transmission-corrected
+gain and the final calibration factor.
+
+`gain_ratio_generated` adds time-resolved gain ratios and uncertainties
+for each ±45° exposure in `pol_cal_ratio` and `pol_cal_ratio_error`.
+Each exposure keeps its own timestamps. The combined ±45° gain ratio
+comes from the time-averaged measurements. Rayleigh follows the same
+convention. The `_mean` stages produce profiles and regional scalars from
+time-averaged signals, and the stages without that suffix produce
+time-resolved profiles using the same scalar calibration factor.
+
+The `scalar_method` entry `ratio_of_regional_mean_signals` identifies
+scalars calculated by averaging each time-averaged channel signal over
+the configured region before taking a ratio. The `sem` entry stores its
+propagated standard uncertainty under an independent native-bin noise
+assumption. The VLDR pair also records `vldr_residual_sem`, which
+propagates the measured uncertainty through the residual formula.
+Modeled MLDR and its regional scalar are available in `molecular_ratio`
+and `molecular_info`, respectively.
+
 ## Export from Python code
 
 These examples are for code that already has an active ATLAS `processor`.

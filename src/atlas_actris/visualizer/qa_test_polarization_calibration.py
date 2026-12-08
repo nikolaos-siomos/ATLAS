@@ -494,8 +494,9 @@ def _profiles_from_smoothed_signals(
     ).sel(pair=calibrated_ratio_id, drop=True)
     # Never derive calibration eta from the smoothed display profiles.
     eta = float(_info_value(pcb_info, eta_id, "mean"))
-    if not np.isfinite(eta):
-        raise ValueError(f"Missing finite scalar eta for display pair {eta_id}.")
+    if not np.isfinite(eta) or eta == 0:
+        CustomWarning(f"Rayleigh calibration unavailable for display pair {eta_id}.")
+        eta = np.nan
     ratio = ratio / eta
 
     rayleigh = {}

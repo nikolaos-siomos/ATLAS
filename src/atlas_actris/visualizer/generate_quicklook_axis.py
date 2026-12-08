@@ -88,11 +88,11 @@ def get_quicklook_y_limits(y_vals, x_vals, y_lims, use_log):
 
     return [y_llim, y_ulim]
 
-def normalize_quicklook_y(y_vals, x_vals, y_max_zone, y_max=None):
+def normalize_quicklook_y(y_vals, x_vals, y_max_zone, y_max=None, settings=None):
     """
-    Normalize display data using a supplied smoothed reference maximum.
+    Normalize display data using the automatic reference maximum.
 
-    If no factor is supplied, retain the legacy time-resolved maximum behavior.
+    A supplied factor lets the plot use the reference from the original input.
 
     Parameters
     ----------
@@ -104,6 +104,8 @@ def normalize_quicklook_y(y_vals, x_vals, y_max_zone, y_max=None):
         Zone [x_min, x_max] used to estimate the normalization maximum.
     y_max : float, optional
         Precomputed reference maximum; skips recalculation when provided.
+    settings : dict, optional
+        Smoothing settings for calculating the reference if y_max is omitted.
 
     Returns
     -------
@@ -112,50 +114,26 @@ def normalize_quicklook_y(y_vals, x_vals, y_max_zone, y_max=None):
     """
 
     if y_max is None:
-        y_max = max_quicklook_y(y_vals, x_vals, y_max_zone)
+        y_max = max_quicklook_y(y_vals, x_vals, y_max_zone, settings=settings)
 
     y_vals_nrm = y_vals / y_max
 
     return y_vals_nrm
 
-def max_quicklook_y(y_vals, x_vals, y_max_zone):
-    """
-    Return the maximum time-resolved signal
-    inside a selected x-zone.
+def max_quicklook_y(y_vals, x_vals, y_max_zone, settings=None):
+    """Compute the automatic reference when no precomputed value was supplied."""
+    from visualizer.smoothing import quicklook_normalization_max
 
-    Parameters
-    ----------
-    y_vals : array-like
-        Signal values with shape usually (time, bins).
-    x_vals : array-like
-        Range/height values with shape usually (bins,).
-    y_max_zone : list or tuple
-        Zone [x_min, x_max] used to estimate the normalization maximum.
-
-    Returns
-    -------
-    y_max : float
-        Normalization factor.
-    """
-
-    mask_max_zone = (x_vals >= y_max_zone[0]) & (x_vals <= y_max_zone[1])
-
-    # Use one maximum over all times and selected bins. Do not round it:
-    # rounding downward could make the normalized maximum exceed one.
-    y_max = np.nanmax(y_vals[:, mask_max_zone])
-
-    # Avoid division by zero or invalid normalization
-    if y_max == 0 or np.isnan(y_max):
-        y_max = 1.0
-
-    return y_max
+    return quicklook_normalization_max(
+        np.asarray(y_vals), np.asarray(x_vals), (settings or {}) | {"y_max_zone": y_max_zone}
+    )
 
 
 def prepare_quicklook_signal(y_vals, x_vals, settings):
-    """Return display data and an independently smoothed reference maximum.
+    """Return display data and the temporal-statistics reference.
 
-    Call only after selecting and materializing the plotting slice. Settings
-    control display smoothing; reference smoothing is always enabled.
+    Call after materializing the selected plotting slice. Vertical smoothing
+    for the reference is independent of the optional display smoothing.
     """
     from visualizer.smoothing import quicklook_normalization_max
     from visualizer.plot_utils import smoothing_2D

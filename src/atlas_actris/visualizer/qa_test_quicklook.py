@@ -175,8 +175,8 @@ def generate_quicklooks(data_pack, caller_info, settings_info):
                 y_vals = _to_numpy_selected(sig_ch)
                 x_vals = np.asarray(vertical_scale_ch.values)
 
-                # Use settings-based smoothing for the scale reference even when
-                # the displayed signal is unsmoothed. No additional lazy reads.
+                # Smooth the selected input for the scale reference separately
+                # from any smoothing applied to the displayed signal.
                 y_vals_sm, reference_max = prepare_quicklook_signal(
                     y_vals=y_vals, x_vals=x_vals, settings=settings,
                 )

@@ -48,6 +48,7 @@ recipes = dict(
         ],
     # Apply polarisation calibration recipe for pol. cal. QA test    
     pol_cal = [
+        ("gain_ratio_generated_mean", "gain_ratio_mean"),
         ("gain_ratio_generated", "gain_ratio"),
         ("calibration_factor_generated", "calibration_factor"),
         ("calibrated_ratio_generated_mean", "calibrated_ratio_mean"),

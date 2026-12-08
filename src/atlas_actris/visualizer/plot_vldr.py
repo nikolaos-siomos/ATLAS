@@ -65,6 +65,7 @@ def prepare_quicklook_data(T, X, Y, args):
         y_vals=Y,
         x_vals=X,
         y_max_zone=args["y_max_zone"],
+        settings=args,
     )
 
     return T, X, Y
@@ -282,11 +283,7 @@ def _safe_positive_vmin(y_vals, y_max):
 
 
 def vldr_reference_max(y_vals, x_vals, settings):
-    """Smoothed zone maximum from the selected raw NumPy plotting slice.
-
-    Share ordinary quicklook reference smoothing, independent of display
-    smoothing. Invalid or nonpositive references fall back directly to 1.0.
-    """
+    """Use the ordinary quicklook temporal-statistics reference for VLDR."""
     try:
         maximum = float(quicklook_normalization_max(y_vals, x_vals, settings))
     except (TypeError, ValueError, IndexError, OverflowError):
@@ -295,14 +292,13 @@ def vldr_reference_max(y_vals, x_vals, settings):
 
 
 def _safe_vldr_color_limits(y_vals, x_vals, args):
-    """Prefer explicit limits; otherwise use the smoothed zone reference."""
+    """Prefer explicit limits; otherwise use the temporal-statistics reference."""
     manual_limits = _manual_y_lims(args)
     if manual_limits is not None:
         y_min, y_max = manual_limits
         source = "y_lims"
     else:
-        # The driver computes this before optional display smoothing. Reusing
-        # it avoids smoothing an already-smoothed display array a second time.
+        # The driver computes this from the input before display smoothing.
         if "_vldr_reference_max" in args:
             try:
                 y_max = float(args["_vldr_reference_max"])
@@ -310,7 +306,7 @@ def _safe_vldr_color_limits(y_vals, x_vals, args):
                 y_max = np.nan
         else:
             y_max = vldr_reference_max(y_vals, x_vals, args)
-        source = "smoothed reference"
+        source = "vertically smoothed temporal mean + 2 standard deviations"
         if not np.isfinite(y_max) or y_max <= 0.0:
             y_max = 1.0
             source = "default fallback"

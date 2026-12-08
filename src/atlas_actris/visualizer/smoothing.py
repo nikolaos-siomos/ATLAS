@@ -3,12 +3,10 @@ import xarray as xr
 
 
 def quicklook_normalization_max(y_vals, x_vals, settings):
-    """Maximum full-window spatial mean in y_max_zone, across all times.
+    """Use the largest temporal mean + 2 std of the vertically smoothed signal.
 
-    Accept only the selected NumPy plotting slice, never a lazy signal. Match
-    the existing scalar/variable smoothing-window conventions. Prefix sums
-    cover only the reference zone plus its required margins; no error array
-    or full-sized smoothed signal is allocated.
+    Only window centers in y_max_zone contribute. Prefix sums cover the zone
+    and its smoothing margins within the selected NumPy plotting slice.
     """
     if not isinstance(y_vals, np.ndarray) or not isinstance(x_vals, np.ndarray):
         raise TypeError("Quicklook normalization requires the selected NumPy plotting slice.")
@@ -19,6 +17,12 @@ def quicklook_normalization_max(y_vals, x_vals, settings):
     if zone is None or len(zone) != 2 or zone[1] < zone[0]:
         raise ValueError("y_max_zone must contain ordered lower and upper bounds.")
     window = settings.get("smoothing_window")
+    if window is None:
+        # Compatibility for callers supplying a zone without smoothing settings.
+        in_zone = np.isfinite(x_vals) & (x_vals >= zone[0]) & (x_vals <= zone[1])
+        values = y_vals[:, in_zone]
+        return _temporal_reference_max(values, np.isfinite(values))
+
     widths = np.atleast_1d(window).astype(float)
     if not np.all(np.isfinite(widths)) or np.any(widths <= 0):
         raise ValueError("A positive finite smoothing_window is required for quicklook normalization.")
@@ -60,11 +64,20 @@ def quicklook_normalization_max(y_vals, x_vals, settings):
     widths = right - left
     valid = counts[:, right] - counts[:, left] == widths
     means = (sums[:, right] - sums[:, left]) / widths
-    means[~valid] = np.nan
-    valid_values = means[np.isfinite(means)]
-    if valid_values.size == 0:
+    return _temporal_reference_max(means, valid & np.isfinite(means))
+
+
+def _temporal_reference_max(values, finite):
+    usable_bins = finite.any(axis=0)
+    if not usable_bins.any():
         return 1.0
-    maximum = float(valid_values.max())
+
+    if not usable_bins.all():
+        values, finite = values[:, usable_bins], finite[:, usable_bins]
+    mean = np.mean(values, axis=0, dtype=np.float64, where=finite)
+    std = np.std(values, axis=0, dtype=np.float64, where=finite)
+    reference = mean + 2.0 * std
+    maximum = float(np.max(reference, where=np.isfinite(reference), initial=0.0))
     return maximum if maximum > 0.0 else 1.0
 
 

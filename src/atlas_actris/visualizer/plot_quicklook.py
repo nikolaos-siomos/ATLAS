@@ -63,6 +63,8 @@ def prepare_quicklook_data(T, X, Y, args):
         y_vals=Y,
         x_vals=X,
         y_max_zone=args["y_max_zone"],
+        y_max=args.get("_quicklook_y_max"),
+        settings=args,
     )
 
     return T, X, Y
