@@ -5,6 +5,10 @@ import unittest
 from unittest.mock import Mock
 
 import numpy as np
+try:
+    import xarray as xr
+except ImportError:
+    xr = None
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "src/atlas_actris/visualizer"
@@ -15,7 +19,7 @@ class DarkFarRangeTests(unittest.TestCase):
         self.warning = Mock()
         self.scope = {"np": np, "CustomWarning": self.warning}
         functions_by_file = {
-            "qa_test_dark.py": {"_to_numpy", "_resolve_far_range_region",
+            "qa_test_dark.py": {"extract_arrays", "_to_numpy", "_resolve_far_range_region",
                                 "_coordinate_window_indices", "pretrig_lims",
                                 "region_extrema", "calculate_statistics"},
             "plot_dark.py": {"collect_stats"},
@@ -64,6 +68,25 @@ class DarkFarRangeTests(unittest.TestCase):
         axis = np.array([4.75, 12.1])
         region = self.scope["_resolve_far_range_region"](axis, [25.0, None])
         self.assertEqual(region, [4.0, 12.1])
+
+    @unittest.skipIf(xr is None, "Requires xarray.")
+    def test_far_range_ends_at_the_short_channels_last_recorded_bin(self):
+        bins = np.arange(16000)
+        ranges_km = xr.DataArray(
+            (bins[np.newaxis, :] + 0.5) * 0.00375,
+            dims=("channel", "bins"),
+            coords={"channel": ["short"], "bins": bins},
+        )
+        signal = xr.zeros_like(ranges_km).expand_dims(time=[0])
+        data = {"drk": {"range": ranges_km, "profile": signal, "profile_mean": signal,
+                        "background": signal.isel(bins=0, drop=True)}}
+        y, x, _ = self.scope["extract_arrays"](
+            {"channel": "short"}, "drk", data, {"vertical_scale": "range"},
+            {"averaging_period": "raw"}, n_bins=8192,
+        )
+        self.assertEqual(y["bc"].sizes["bins"], 8192)
+        region = self.scope["_resolve_far_range_region"](x["bc"], [25.0, None])
+        self.assertEqual(region, [25.0, ranges_km.isel(bins=8191).item()])
 
     def test_missing_statistics_display_as_unavailable(self):
         stats = self.scope["calculate_statistics"](

@@ -130,6 +130,37 @@ class ChannelProcessingTests(unittest.TestCase):
         np.testing.assert_allclose(corrected.sel(channel="photon"), 10.)
         xr.testing.assert_equal(data["profile"]["ray"], sig)
 
+    def test_background_correction_uses_each_channels_recorded_bins(self):
+        from processor.definitions import background_error_map, background_map, profile_instances
+        from processor.signal_processing import compute_background_calculation, compute_background_correction
+
+        channels = ["short", "long"]
+        values = np.full((2, 2, 16000), 100.0)
+        values[:, 0, 6999:8192] = [[12.0], [18.0]]
+        values[:, 1, 14999:16000] = [[20.0], [26.0]]
+        signal = xr.DataArray(
+            values, dims=("time", "channel", "bins"),
+            coords={"time": [0, 1], "channel": channels, "bins": np.arange(16000)},
+        )
+        channel_info = xr.DataArray(
+            [[7000, 15000], [8192, 16000], [8192, 16000]],
+            dims=("parameters", "channel"),
+            coords={"parameters": ["background_low_bin", "background_high_bin", "bins"],
+                    "channel": channels},
+        )
+        data = {
+            name: {} for name in (*profile_instances, *background_map.values(),
+                                  *background_error_map.values())
+        }
+        data["profile"]["ray"] = signal
+        data["channel_info"] = {"ray": channel_info}
+
+        background = compute_background_calculation({}, data)
+        np.testing.assert_array_equal(background["background"]["ray"], [[12.0, 20.0], [18.0, 26.0]])
+        corrected = compute_background_correction({}, background)["profile"]["ray"]
+        np.testing.assert_array_equal(corrected.sel(channel="short").isel(bins=slice(6999, 8192)), 0.0)
+        np.testing.assert_array_equal(corrected.sel(channel="long").isel(bins=slice(14999, 16000)), 0.0)
+
     def test_auxiliary_factor_is_never_applied_to_ray(self):
         from processor.pol_cal_calculations import _find_eta_for_pairs, _collect_eta_pairs_from_pcb, make_ratio_id
         r, t = "0532fcpr", "0532fppt"

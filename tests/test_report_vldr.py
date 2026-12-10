@@ -59,7 +59,8 @@ class VldrReportTests(unittest.TestCase):
             self.assertIn("VLDR Quicklooks", texts)
             for pair in self.pairs:
                 self.assertIn(pair.upper(), texts)
-            self.assertEqual(len([n for n in archive.namelist() if n.startswith("word/media/")]), 2)
+            # The banner and two appendix pages accompany the two VLDR plots.
+            self.assertEqual(len([n for n in archive.namelist() if n.startswith("word/media/")]), 5)
 
 
 if __name__ == "__main__":

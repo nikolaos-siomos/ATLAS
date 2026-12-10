@@ -58,8 +58,7 @@ def _dark_title_key(key):
     raise ValueError(f"Expected a dark-test key, received {key!r}.")
 
 # def extract_arrays(ch_d, key, data_pack, data_pack_bc, data_pack_rc,
-def extract_arrays(ch_d, key, data_pack_bc,
-                   caller_info, settings):
+def extract_arrays(ch_d, key, data_pack_bc, caller_info, settings, n_bins):
     """Extract raw, background-corrected, smoothed, and raw-mean signals.
 
     The range-corrected signal is intentionally not used by the dark-test
@@ -67,7 +66,9 @@ def extract_arrays(ch_d, key, data_pack_bc,
     comments for reference.
     """
     # vertical_scale = data_pack[key][caller_info["vertical_scale"]].sel(ch_d)
-    vertical_scale_bc = data_pack_bc[key][caller_info["vertical_scale"]].sel(ch_d)
+    source = data_pack_bc[key]
+    recorded_bins = slice(0, n_bins)
+    vertical_scale_bc = source[caller_info["vertical_scale"]].sel(ch_d).isel(bins=recorded_bins)
 
     # RC signal is currently unused.
     # vertical_scale_rc = data_pack_rc[key][caller_info["vertical_scale"]].sel(ch_d)
@@ -75,12 +76,12 @@ def extract_arrays(ch_d, key, data_pack_bc,
     averaging_period = settings["averaging_period"]
 
     if averaging_period == "raw" or key != "drk":
-        profiles_bc = data_pack_bc[key]["profile"].sel(ch_d)
-        background = data_pack_bc[key]["background"].sel(ch_d)
+        profiles_bc = source["profile"].sel(ch_d).isel(bins=recorded_bins)
+        background = source["background"].sel(ch_d)
 
     elif averaging_period in ("low_res", "high_res") and key == "drk":
-        profiles_bc = data_pack_bc[key][f"profile_{averaging_period}"].sel(ch_d)
-        background = data_pack_bc[key][f"background_{averaging_period}"].sel(ch_d)
+        profiles_bc = source[f"profile_{averaging_period}"].sel(ch_d).isel(bins=recorded_bins)
+        background = source[f"background_{averaging_period}"].sel(ch_d)
 
         profiles_all_nan = not np.isfinite(_to_numpy(profiles_bc)).any()
         background_all_nan = not np.isfinite(_to_numpy(background)).any()
@@ -92,8 +93,8 @@ def extract_arrays(ch_d, key, data_pack_bc,
                 f"channel {ch_d['channel']}; raw data will be used instead."
             )
             print()
-            profiles_bc = data_pack_bc[key]["profile"].sel(ch_d)
-            background = data_pack_bc[key]["background"].sel(ch_d)
+            profiles_bc = source["profile"].sel(ch_d).isel(bins=recorded_bins)
+            background = source["background"].sel(ch_d)
 
     else:
         raise ValueError(
@@ -101,7 +102,7 @@ def extract_arrays(ch_d, key, data_pack_bc,
         )
 
     # Mean raw profile at the original raw temporal resolution.
-    profiles_ra = data_pack_bc[key]["profile_mean"].sel(ch_d).squeeze(drop=True)
+    profiles_ra = source["profile_mean"].sel(ch_d).isel(bins=recorded_bins).squeeze(drop=True)
 
     y_dict = {
         "av": profiles_bc + background,
@@ -363,6 +364,7 @@ def generate_dark(
 
                 ch_info = channel_info.sel(ch_d)  
                 ch_info_d = dict(zip(ch_info.parameters.values, ch_info.values))
+                n_bins = int(ch_info_d["bins"])
                 
                 channel_settings = settings.copy()
 
@@ -380,7 +382,8 @@ def generate_dark(
                         data_pack_bc = active_data_pack, 
                         # data_pack_rc = data_pack_rc, 
                         caller_info = caller_info, 
-                        settings = channel_settings
+                        settings = channel_settings,
+                        n_bins = n_bins,
                         )
                 
                 # The extended molecular analysis is reserved for the long
@@ -393,7 +396,7 @@ def generate_dark(
                     m_dict = insert_mol_sig(
                         ch=ch,
                         ch_info=ch_info,
-                        height=source_pack["height_agl"].sel(ch_d),
+                        height=source_pack["height_agl"].sel(ch_d).isel(bins=slice(0, n_bins)),
                         background=background.sel(ch_d),
                         x_dict=x_dict,
                     )
@@ -509,7 +512,13 @@ def generate_dark(
                 # ascii_header = text_generator.make_header_dark()
     
             
-                background_range = [ch_info_d['background_low_bin'], ch_info_d['background_high_bin']]
+                # The plot uses file-bin coordinates. Convert the one-based INI
+                # bounds to that axis so the shaded window matches processing.
+                first_bin = bins_dict["av"].values[0]
+                background_range = [
+                    first_bin + max(1, ch_info_d[name]) - 1
+                    for name in ("background_low_bin", "background_high_bin")
+                ]
 
                 # Raw signal plot x and y axis limits
                 xlims_av, xlims_range_av, ylims_av = \

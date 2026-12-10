@@ -369,51 +369,96 @@ def fast_rolling_noise(
 
     return noise
 
+def _dark_smoothing_outliers(values, eligible, axis, sigma_cutoff):
+    """Flag median deviations within each profile's eligible smoothing region."""
+    outliers = np.zeros(values.shape, dtype=bool)
+    profiles = np.moveaxis(values, axis, -1)
+    candidates = np.moveaxis(eligible & np.isfinite(values), axis, -1)
+    profile_outliers = np.moveaxis(outliers, axis, -1)
+
+    for index in np.ndindex(profiles.shape[:-1]):
+        mask = candidates[index]
+        samples = profiles[index][mask]
+        if samples.size < 3:
+            continue
+
+        deviations = np.abs(samples - np.median(samples))
+        sigma = 1.4826 * np.median(deviations)
+        if sigma == 0.0:
+            # Quantized profiles can have a zero MAD despite having some
+            # variability. Scale the 90th percentile of |deviation| instead.
+            sigma = np.quantile(deviations, 0.9, method="lower") / 1.64485
+
+        profile_outliers[index][mask] = deviations > sigma_cutoff * sigma
+
+    return outliers
+
+
+def _rolling_mean_at_finite_bins(values, valid, axis, window):
+    """Average over valid samples while preserving the original missing bins."""
+    summed = uniform_filter1d(
+        np.where(valid, values, 0.0), size=window, axis=axis, mode="constant", cval=0.0,
+    ) * window
+    counts = uniform_filter1d(
+        valid.astype(float), size=window, axis=axis, mode="constant", cval=0.0,
+    ) * window
+
+    smooth_values = np.full_like(summed, np.nan)
+    np.divide(summed, counts, out=smooth_values, where=np.isfinite(values) & (counts > 0))
+    return smooth_values
+
+
+def _rolling_mean_in_meters(values, valid, resolution_m, axis, window_m):
+    """Apply a centered physical window separately for each bin spacing."""
+    if not np.isfinite(window_m) or window_m <= 0:
+        raise ValueError("The smoothing window in meters must be finite and positive.")
+    if np.any(~np.isfinite(resolution_m) | (resolution_m <= 0)):
+        raise ValueError("The range resolution in meters must be finite and positive.")
+
+    profiles = np.moveaxis(values, axis, -1)
+    sample_mask = np.moveaxis(valid, axis, -1)
+    half_window_bins = np.floor(window_m / (2 * resolution_m)).astype(int)
+    # Keep both ends at the same distance from the center bin.
+    windows = np.broadcast_to(2 * half_window_bins + 1, profiles.shape[:-1])
+    smoothed = np.empty_like(profiles)
+    for window in np.unique(windows):
+        group = windows == window
+        smoothed[group] = _rolling_mean_at_finite_bins(
+            profiles[group], sample_mask[group], axis=-1, window=int(window),
+        )
+    return np.moveaxis(smoothed, -1, axis)
+
+
 def fast_rolling_mean_range(
     da: xr.DataArray,
     ranges: xr.DataArray,
-    window: int = 1000,
-    smooth_above: float = 2000.0,
+    *,
+    range_resolution_m: xr.DataArray,
+    window_m: float,
+    smooth_above_m: float,
     dim: str = "bins",
+    outlier_sigma: Optional[float] = None,
 ) -> xr.DataArray:
     """
-    Smooth da along bins and replace values above smooth_above range
-    with smoothed values.
+    Smooth da above the given slant range using a full window width in meters.
 
-    The original dimensions are preserved, including singleton time.
+    When requested for dark smoothing, estimate the median and sigma along
+    the eligible bins and omit outliers from the rolling sums and counts.
+    Preserve the original missing bins and dimensions, including singleton time.
     """
 
     axis = da.get_axis_num(dim)
 
+    smooth_region = ranges > smooth_above_m
     values = da.values.astype(float, copy=False)
     valid = np.isfinite(values)
+    if outlier_sigma is not None:
+        eligible = smooth_region.broadcast_like(da).transpose(*da.dims).values
+        valid &= ~_dark_smoothing_outliers(values, eligible, axis, outlier_sigma)
 
-    values_filled = np.where(valid, values, 0.0)
-
-    summed = (
-        uniform_filter1d(
-            values_filled,
-            size=window,
-            axis=axis,
-            mode="constant",
-            cval=0.0,
-        )
-        * window
-    )
-
-    counts = (
-        uniform_filter1d(
-            valid.astype(float),
-            size=window,
-            axis=axis,
-            mode="constant",
-            cval=0.0,
-        )
-        * window
-    )
-
-    smooth_values = summed / counts
-    smooth_values = np.where(counts > 0, smooth_values, np.nan)
+    profile_grid = da.isel({dim: 0}, drop=True)
+    resolution_m = range_resolution_m.broadcast_like(profile_grid).transpose(*profile_grid.dims).values
+    smooth_values = _rolling_mean_in_meters(values, valid, resolution_m, axis, window_m)
 
     smoothed = xr.DataArray(
         smooth_values.astype(da.dtype, copy=False),
@@ -423,7 +468,7 @@ def fast_rolling_mean_range(
         name=da.name,
     )
 
-    out = xr.where(ranges > smooth_above, smoothed, da)
+    out = xr.where(smooth_region, smoothed, da)
 
     # Important: restore original dimension order and keep singleton time.
     out = out.transpose(*da.dims)

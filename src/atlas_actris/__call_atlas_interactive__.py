@@ -210,7 +210,11 @@ generate_background(
     )
 
 # Create report
-export_report(caller_info)
+export_report(
+    caller_info,
+    config_info=config_info,
+    time_info=processor.export_stage("screening_complete")["time_info"],
+)
 
 # GUI choices run only after processing and reporting have succeeded.
 if os.environ.get("ATLAS_GUI_POST_RUN") == "1":

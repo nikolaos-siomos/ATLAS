@@ -22,6 +22,8 @@ import re
 from pathlib import Path
 from utils.parse_init_file import qa_tests, allowed_quicklooks
 from utils.png_images import open_png
+from visualizer.report_appendix import APPENDIX_CSS, add_docx_appendix, write_html_appendix
+from visualizer.report_front_matter import FRONT_MATTER_CSS, add_docx_front_matter, write_html_front_matter
 
 qck_text_map = {
     'qck_ray': 'Rayleigh measurement', 
@@ -45,6 +47,8 @@ COMBINED_PLOT_GAP_PX = 12
 COMBINED_PLOT_BACKGROUND = (255, 255, 255)
 COMBINED_PLOTS_FOLDERNAME = ".atlas_report_combined"
 DOCX_PAGE_BREAK_MARKER = "__ATLAS_REPORT_PAGE_BREAK__"
+CONFIGURATION_VALIDITY_TITLE = "SCC Configuration validity"
+CONFIGURATION_VALIDITY_WIDTHS = (10, 10.5, 9.5, 15, 55)
 
 REPORT_CSS = f'''
 @page {{
@@ -908,10 +912,31 @@ def _combine_report_quicklooks_with_backgrounds(data, plots_folder):
     return data
 
 
-def _collect_report_data(plots_folder: str):
+def _configuration_validity_from_plots(indexed):
+    """Recover available configuration and acquisition dates for plot-only reports."""
+    validity = {}
+    dates = []
+    for qa_id in sorted(indexed):
+        for path, meta in indexed[qa_id]:
+            for key in ("configuration_id", "configuration_name"):
+                if meta.get(key):
+                    validity.setdefault(key, meta[key])
+            date_match = re.search(r"_(\d{8})_\d{6}_", Path(path).name)
+            if date_match:
+                try:
+                    dates.append(datetime.datetime.strptime(date_match[1], "%Y%m%d").date())
+                except ValueError:
+                    continue
+    validity["start_date"] = max(dates, default=None)
+    return validity
+
+
+def _collect_report_data(plots_folder: str, configuration_validity=None):
     """Collect report data using the exact embedded ``QA_test_ID`` metadata."""
-    data = {}
     indexed = _index_plot_metadata(plots_folder)
+    if configuration_validity is None:
+        configuration_validity = _configuration_validity_from_plots(indexed)
+    data = {"configuration_validity": configuration_validity}
 
     # Quicklooks are categorized exclusively through qck_<qa> IDs.
     for qa in ["ray", "ray_pcb", "tlc", "tlc_rin", "pcb", "drk"]:
@@ -1045,6 +1070,8 @@ def _QA_report_impl(
     export_all=False,
     export_docx=True,
     docx_filepath=None,
+    configuration_validity=None,
+    cover_info=None,
     ):
 
     # -----------------------------------------------------------------------------
@@ -1059,24 +1086,25 @@ def _QA_report_impl(
         plot_width = REPORT_CONTENT_WIDTH_PX
 
     # 1) Collect everything first (metadata + image file paths)
-    data = _collect_report_data(plots_folder)
+    data = _collect_report_data(plots_folder, configuration_validity)
+    if cover_info is None:
+        cover_info = next(iter(_summary_table_metas(data).values()), {})
+    data = dict(data, cover_info=dict(cover_info, issue_date=datetime.date.today()))
+    has_rayfit = bool(data["ray"] or data["ray_pcb"])
+    has_telecover = bool(data["tlc"] or data["tlc_rin"])
+    has_pcb = bool(data["pcb"] or data["pcb_aux"])
 
     # 2) Write HTML (tables can now be placed at the beginning)
     with open(html_filepath, 'w', encoding='utf-8') as f:
         # write html header
         f.write('<!DOCTYPE html><html><head>')
-        f.write(f'<style>{REPORT_CSS} #t1 {{ -moz-tab-size: 4; tab-size: 4; }} </style>')
+        f.write('<meta charset="utf-8">')
+        f.write(f"<title>{html.escape(os.path.basename(html_filepath))}</title>")
+        f.write(f'<style>{REPORT_CSS}{FRONT_MATTER_CSS}{APPENDIX_CSS} #t1 {{ -moz-tab-size: 4; tab-size: 4; }} </style>')
 
         f.write('</head><body>')
         f.write('\n')
-        # write the body of the file
-        # Add a Title to the document
-        # f.write('<p style="font-family: Helvetica,Arial,sans-serif; font-size: xx-large; font-weight: normal;">')
-        f.write(f'<h1>{html.escape(os.path.basename(html_filepath))}</h1>')
-
-        write_page_break(f)
-
-        f.write('<h1>Test report summary</h1>')
+        write_html_front_matter(f, data["cover_info"])
 
         # ---------------------------------------------------------------------
         # Summary tables (moved to the beginning; content unchanged)
@@ -1084,6 +1112,7 @@ def _QA_report_impl(
         channel_limit_table(f, data, photon_only, export_all)        
         channel_background_table(f, data, photon_only, export_all)
         channel_polarization(f, data, photon_only, export_all)
+        _write_html_configuration_validity(f, data)
 
         # ---------------------------------------------------------------------
         # Plots (HTML content unchanged; only order moved below the tables)
@@ -1111,7 +1140,8 @@ def _QA_report_impl(
                 f.write(f'<h2>{html.escape(str(ch))}</h2>')
                 channel_entry(f, data["drk"][ch], plot_width)
 
-            write_page_break(f)
+            if data["vldr"] or has_rayfit or has_telecover or has_pcb:
+                write_page_break(f)
                     
         # Quicklooks VLDR
         if data["vldr"]:
@@ -1134,7 +1164,7 @@ def _QA_report_impl(
         #     write_page_break(f)
     
         # Rayleigh-Fit plots
-        if data["ray"] or data["ray_pcb"]:
+        if has_rayfit:
             f.write('<h1>Rayleigh Fit</h1>')
             f.write('\n')
 
@@ -1148,9 +1178,10 @@ def _QA_report_impl(
                 if ch in data["ray_pcb"]:
                     channel_entry(f, data["ray_pcb"][ch], plot_width)
     
-            write_page_break(f)
+            if has_telecover or has_pcb:
+                write_page_break(f)
             
-        if data["tlc"] or data["tlc_rin"]:
+        if has_telecover:
             # Telecover Plots
             f.write('<h1>Telecover</h1>')
             f.write('\n')
@@ -1165,9 +1196,10 @@ def _QA_report_impl(
                 if ch in data["tlc_rin"]:
                     channel_entry(f, data["tlc_rin"][ch], plot_width)
     
-            write_page_break(f)
+            if has_pcb:
+                write_page_break(f)
 
-        if data["pcb"] or data["pcb_aux"]:
+        if has_pcb:
             # Polarization Calibration Plots
             f.write('<h1>Polarization Calibration</h1>')
             f.write('\n')
@@ -1191,6 +1223,9 @@ def _QA_report_impl(
 
                 if ch in data["pcb_aux"]:
                     channel_entry(f, data["pcb_aux"][ch], plot_width)
+
+        write_html_appendix(f)
+        f.write("</body></html>\n")
 
     # Optional editable document export. Conversion must never break HTML report creation.
     if export_docx:
@@ -1234,6 +1269,8 @@ def QA_report(
     export_all=False,
     export_docx=True,
     docx_filepath=None,
+    configuration_validity=None,
+    cover_info=None,
     ):
     """Create the QA report and always remove temporary combined images."""
     try:
@@ -1244,44 +1281,44 @@ def QA_report(
             export_all=export_all,
             export_docx=export_docx,
             docx_filepath=docx_filepath,
+            configuration_validity=configuration_validity,
+            cover_info=cover_info,
         )
     finally:
         _remove_combined_plots_folder(plots_folder)
 
 
 def atlas_to_scc_triggering(meta):
+    """Translate the configured acquisition offsets and background window for the report."""
+    try:
+        zero_bin = int(meta["zero_bin"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return
 
-    background_low_bin = int(meta['background_low_bin'])
-    background_high_bin = int(meta['background_high_bin'])
-    zero_bin = int(meta['zero_bin'])
-    range_resolution = float(meta['range_resolution'])
+    meta["first_signal_rangebin"] = max(0, -zero_bin)
+    try:
+        range_resolution = float(meta.get("range_resolution"))
+    except (TypeError, ValueError, OverflowError):
+        range_resolution = np.nan
+    has_resolution = np.isfinite(range_resolution) and range_resolution > 0
+    if zero_bin <= 0 or has_resolution:
+        meta["trigger_delay"] = (
+            0.0 if zero_bin <= 0 else zero_bin * range_resolution * 20.0 / 3.0
+        )
 
-    if zero_bin < -50:
-        background_mode = 'Pre-Trigger'
-        background_low = background_low_bin
-        background_high = background_high_bin
-        first_signal_rangebin = -zero_bin
-        trigger_delay = -999.
+    try:
+        low_bin = int(meta["background_low_bin"])
+        high_bin = int(meta["background_high_bin"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return
+
+    if zero_bin < 0 and high_bin <= -zero_bin:
+        meta.update(background_mode="Pre-Trigger", background_low=low_bin, background_high=high_bin)
     else:
-        background_mode = 'Far Field'
-        background_mode = range_resolution * background_low_bin
-        background_high = range_resolution * background_high_bin
-        if zero_bin < 0:
-            first_signal_rangebin = -zero_bin 
-            trigger_delay = -999.
-        else:
-            first_signal_rangebin = -999.
-            trigger_delay = zero_bin * range_resolution * 20. / 3.
-
-    meta['background_mode'] = background_mode
-    meta['background_low'] = background_low
-    meta['background_high'] = background_high
-    meta['first_signal_rangebin'] = first_signal_rangebin
-    meta['trigger_delay'] = trigger_delay
-
-
-
-
+        meta["background_mode"] = "Far Field"
+        if has_resolution:
+            meta["background_low"] = range_resolution * low_bin
+            meta["background_high"] = range_resolution * high_bin
 
 def _safe_text(value):
     """Return a safe text value for HTML/DOCX tables."""
@@ -1296,10 +1333,7 @@ def _safe_text(value):
 def _copy_meta_with_triggering(meta):
     """Copy metadata and apply SCC triggering fields without mutating the report data."""
     out = dict(meta)
-    try:
-        atlas_to_scc_triggering(out)
-    except Exception:
-        pass
+    atlas_to_scc_triggering(out)
     return out
 
 
@@ -1316,6 +1350,71 @@ def _float_round_text(value, ndigits):
         return "" if text.lower() == "nan" else text
     except Exception:
         return _safe_text(value)
+
+
+def _configuration_period(name):
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", _safe_text(name)).replace("_", " ")
+    periods = set(re.findall(r"\b(day|night)(?:[\s-]*time)?\b", words.lower()))
+    if len(periods) == 1:
+        return periods.pop().capitalize() + "time"
+    return ""
+
+
+def _configuration_validity_rows(data):
+    validity = data.get("configuration_validity", {})
+    start = validity.get("start_date")
+    start_text = end_text = ""
+    if start is not None:
+        start_text = start.strftime("%Y.%m.%d")
+    if start is not None and start.year < datetime.MAXYEAR:
+        try:
+            anniversary = start.replace(year=start.year + 1)
+        except ValueError:
+            # The next calendar year has no 29 February.
+            anniversary = datetime.date(start.year + 1, 3, 1)
+        end = anniversary - datetime.timedelta(days=1)
+        end_text = end.strftime("%Y.%m.%d")
+
+    return [
+        [
+            ("Configuration", 1, ""),
+            ("Configuration Validity", 2, "95B6DC"),
+            ("Daytime/Nighttime", 1, "DA9999"),
+            ("Reason for validity end", 1, ""),
+        ],
+        [("", 1, ""), ("determined by CARS", 2, ""), ("", 1, ""), ("", 1, "")],
+        [(text, 1, "D9D9D9") for text in ("Config. ID", "Start Date", "End Date", "", "")],
+        [
+            (validity.get("configuration_id"), 1, ""),
+            (start_text, 1, ""),
+            (end_text, 1, ""),
+            (_configuration_period(validity.get("configuration_name")), 1, ""),
+            ("", 1, "DA9999"),
+        ],
+    ]
+
+
+def _write_html_configuration_validity(f, data):
+    f.write(f'<h2 style="font-size:20pt;">{CONFIGURATION_VALIDITY_TITLE}</h2>\n')
+    write_report_table_start(f)
+    f.write("<colgroup>")
+    for width in CONFIGURATION_VALIDITY_WIDTHS:
+        f.write(f'<col style="width:{width}%;">')
+    f.write("</colgroup>\n")
+    for row_index, row in enumerate(_configuration_validity_rows(data)):
+        f.write("<tr>")
+        for value, span, fill in row:
+            style = "padding:3pt; text-align:center; font-size:13pt;"
+            if row_index in (0, 2):
+                style += " font-weight:bold;"
+            if row_index == 1:
+                style += " font-style:italic; font-size:11pt;"
+            if fill:
+                style += f" background-color:#{fill};"
+            f.write(f'<td colspan="{span}" style="{style}">{html.escape(_safe_text(value))}</td>')
+        f.write("</tr>\n")
+    f.write("</table>\n")
+    write_page_break(f)
 
 
 def _limit_table_definition():
@@ -1770,6 +1869,33 @@ def _add_docx_summary_table(document, title, header, sub_header, units, rows):
             _set_cell_text(table.cell(row_idx, col), value, font_size_pt=8)
 
 
+def _add_docx_configuration_validity(document, data):
+    document.add_heading(CONFIGURATION_VALIDITY_TITLE, level=2)
+    rows = _configuration_validity_rows(data)
+    table = document.add_table(rows=len(rows), cols=len(CONFIGURATION_VALIDITY_WIDTHS))
+    table.style = "Table Grid"
+    table.autofit = False
+
+    section = document.sections[-1]
+    available_width = section.page_width - section.left_margin - section.right_margin
+    for column, percentage in zip(table.columns, CONFIGURATION_VALIDITY_WIDTHS):
+        column.width = int(available_width * percentage / 100)
+        for cell in column.cells:
+            cell.width = column.width
+
+    for row_index, row in enumerate(rows):
+        column = 0
+        for value, span, fill in row:
+            cell = table.cell(row_index, column)
+            if span > 1:
+                cell = cell.merge(table.cell(row_index, column + span - 1))
+            _set_cell_text(
+                cell, value, bold=row_index in (0, 2), italic=row_index == 1,
+                font_size_pt=(9, 7, 8, 8)[row_index], fill_hex=fill,
+            )
+            column += span
+
+
 def _add_docx_picture(document, image_path, max_width_inches=10.8):
     if not image_path or not os.path.exists(image_path):
         return
@@ -1797,7 +1923,7 @@ def convert_report_data_to_docx(
     """
     try:
         from docx import Document
-        from docx.enum.section import WD_ORIENT
+        from docx.enum.section import WD_ORIENT, WD_SECTION_START
         from docx.shared import Inches, Pt
     except Exception as exc:
         if verbose:
@@ -1816,15 +1942,6 @@ def convert_report_data_to_docx(
     os.makedirs(outdir, exist_ok=True)
 
     document = Document()
-    section = document.sections[0]
-    section.orientation = WD_ORIENT.LANDSCAPE
-    section.page_width = Inches(11.69)
-    section.page_height = Inches(8.27)
-    section.top_margin = Inches(0.45)
-    section.bottom_margin = Inches(0.45)
-    section.left_margin = Inches(0.45)
-    section.right_margin = Inches(0.45)
-
     styles = document.styles
     for style_name in ["Normal", "Title", "Heading 1", "Heading 2", "Heading 3"]:
         try:
@@ -1833,10 +1950,15 @@ def convert_report_data_to_docx(
             pass
     styles["Normal"].font.size = Pt(10)
 
-    title = os.path.basename(html_filepath) if html_filepath else os.path.basename(docx_filepath)
-    document.add_heading(title, level=1)
-    document.add_page_break()
-    document.add_heading("Test report summary", level=1)
+    add_docx_front_matter(document, data.get("cover_info", {}))
+    section = document.add_section(WD_SECTION_START.NEW_PAGE)
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width = Inches(11.69)
+    section.page_height = Inches(8.27)
+    section.top_margin = Inches(0.45)
+    section.bottom_margin = Inches(0.45)
+    section.left_margin = Inches(0.45)
+    section.right_margin = Inches(0.45)
 
     header, sub_header, units = _limit_table_definition()
     _add_docx_summary_table(
@@ -1871,6 +1993,13 @@ def convert_report_data_to_docx(
     )
     document.add_page_break()
 
+    _add_docx_configuration_validity(document, data)
+    document.add_page_break()
+
+    rayfit_channels = data.get("ray", {}).keys() | data.get("ray_pcb", {}).keys()
+    has_telecover = bool(data.get("tlc") or data.get("tlc_rin"))
+    has_pcb = bool(data.get("pcb") or data.get("pcb_aux"))
+
     if data:
         document.add_heading("Quicklooks", level=1)
         qck_list = ['qck_ray', 'qck_ray_pcb', 'qck_tlc', 'qck_tlc_rin', 'qck_pcb', 'qck_drk']
@@ -1888,7 +2017,8 @@ def convert_report_data_to_docx(
         for ch in sorted(data["drk"].keys(), key=_channel_sort_key):
             document.add_heading(ch, level=2)
             _add_docx_picture(document, data["drk"][ch].get('path'))
-        document.add_page_break()
+        if data.get("vldr") or rayfit_channels or has_telecover or has_pcb:
+            document.add_page_break()
 
     if data.get("vldr"):
         document.add_heading("VLDR Quicklooks", level=1)
@@ -1905,16 +2035,16 @@ def convert_report_data_to_docx(
         #     _add_docx_picture(document, meta.get('path'))
         # document.add_page_break()
     
-    rayfit_channels = data.get("ray", {}).keys() | data.get("ray_pcb", {}).keys()
     for ch in _select_preferred_channel_keys(rayfit_channels, preferred_mode="p", export_all=export_all):
         document.add_heading(ch, level=2)
         if ch in data.get("ray", {}):
             _add_docx_picture(document, data["ray"][ch].get('path'))
         if ch in data.get("ray_pcb", {}):
             _add_docx_picture(document, data["ray_pcb"][ch].get('path'))
-    document.add_page_break()
+    if (has_telecover or has_pcb) and (rayfit_channels or data.get("vldr") or not data.get("drk")):
+        document.add_page_break()
 
-    if data.get("tlc") or data.get("tlc_rin"):
+    if has_telecover:
         document.add_heading("Telecover", level=1)
         telecover_channels = data.get("tlc", {}).keys() | data.get("tlc_rin", {}).keys()
         for ch in _select_preferred_channel_keys(telecover_channels, preferred_mode="a", export_all=export_all):
@@ -1923,9 +2053,10 @@ def convert_report_data_to_docx(
                 _add_docx_picture(document, data["tlc"][ch].get('path'))
             if ch in data.get("tlc_rin", {}):
                 _add_docx_picture(document, data["tlc_rin"][ch].get('path'))
-        document.add_page_break()
+        if has_pcb:
+            document.add_page_break()
 
-    if data.get("pcb") or data.get("pcb_aux"):
+    if has_pcb:
         document.add_heading("Polarization Calibration", level=1)
 
         pcb_data = data.get("pcb", {})
@@ -1946,6 +2077,7 @@ def convert_report_data_to_docx(
             if ch in pcb_aux_data:
                 _add_docx_picture(document, pcb_aux_data[ch].get('path'))
 
+    add_docx_appendix(document)
     document.save(docx_filepath)
 
     if verbose:

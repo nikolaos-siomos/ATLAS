@@ -255,22 +255,32 @@ def compute_background_calculation(
 
             ci = channel_info[key]
 
-            background_low_bin = ci.sel(parameters="background_low_bin")
-            background_high_bin = ci.sel(parameters="background_high_bin")
+            background_low_bin = ci.sel(parameters="background_low_bin").astype(int)
+            background_high_bin = ci.sel(parameters="background_high_bin").astype(int)
+            channel_bin_count = ci.sel(parameters="bins").astype(int)
 
-            mask_bins = (
-                (sig["bins"] >= background_low_bin)
-                & (sig["bins"] <= background_high_bin)
+            # INI bounds are inclusive and one-based, regardless of the raw
+            # reader's bin coordinates. Zero is also accepted as the first bin.
+            bin_numbers = xr.DataArray(
+                np.arange(1, sig.sizes["bins"] + 1),
+                dims="bins",
+                coords={"bins": sig.bins},
             )
 
-            sig_bg = sig.where(mask_bins)
+            mask_bins = (
+                (bin_numbers >= background_low_bin)
+                & (bin_numbers <= background_high_bin.clip(min=1))
+                & (bin_numbers <= channel_bin_count)
+            )
+
+            sig_bg = sig.where(mask_bins & np.isfinite(sig))
 
             bg_mean = sig_bg.mean("bins", skipna=True)
             bg_std = sig_bg.std("bins", skipna=True)
             n_bins = sig_bg.notnull().sum("bins")
 
             output_data[back_key][key] = bg_mean
-            output_data[back_error_key][key] = bg_std / np.sqrt(n_bins)
+            output_data[back_error_key][key] = bg_std / np.sqrt(n_bins.where(n_bins > 0))
 
     print_entry("Background calculated sucessfully")
     return output_data
@@ -873,16 +883,19 @@ def compute_smoothing_dark(
         if not key.startswith("drk"):
             continue
 
-        z_rng = ranges[key]
-
         drk = dark_profiles[key]
+        resolution_m = output_data["channel_info"][key].sel(
+            parameters="range_resolution", channel=drk.channel, drop=True,
+        ).astype(float)
 
         drk_sm = fast_rolling_mean_range(
             da=drk,
-            ranges=z_rng,
-            window=1000,
-            smooth_above=2000.0,
+            ranges=ranges[key],
+            range_resolution_m=resolution_m,
+            window_m=2000.0,
+            smooth_above_m=2000.0,
             dim="bins",
+            outlier_sigma=4.0,
         )
         
         output_data["profile_mean"][key] = drk_sm

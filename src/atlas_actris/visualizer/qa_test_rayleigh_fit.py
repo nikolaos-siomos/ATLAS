@@ -197,10 +197,10 @@ def generate_rayleigh_fit(data_pack, caller_info, settings_info):
                     norm_region_flag = norm_region_flag
                     )
         
-                # Normalize y1_vals and y1_errs with the normalization factor from the Rayleigh fit test
+                # Use unsmoothed profiles so smoothing cannot spread a cloud into the fit region.
                 coef = get_normalization_factor(
-                    sig_1 = y1_vals_sm, 
-                    sig_2 = y2_vals_sm, 
+                    sig_1 = y1_vals,
+                    sig_2 = y2_vals,
                     x_vals = x_vals,
                     region = norm_region
                     )

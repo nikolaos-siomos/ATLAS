@@ -8,6 +8,8 @@ Created on Thu Mar 20 21:43:45 2025
 
 import os, glob
 import numpy as np
+import pandas as pd
+from processor.channel_validation import CALIBRATION_GROUPS, TELECOVER_GROUPS, resolve_measurement
 from visualizer import export_html
 
 def default_station_folder(parser_args):
@@ -146,7 +148,42 @@ def autodetect_paths(parser_args):
     return(parser_args)
 
 
-def export_report(caller_info):
+def _qa_measurement_bounds(time_info):
+    """Get first start and last end from each screened measurement's metadata."""
+    bounds = {}
+    for key, times in time_info.items():
+        bounds[key] = {}
+        for field in ("start_time", "end_time"):
+            if field in times.parameters.values:
+                timestamps = pd.to_datetime(
+                    times.sel(parameters=field).values, format="mixed", utc=True, errors="coerce",
+                )
+                timestamp = timestamps.min() if field == "start_time" else timestamps.max()
+                if pd.notna(timestamp):
+                    bounds[key][field] = timestamp
+    return bounds
+
+
+def _cover_qa_dates(bounds, caller_info):
+    groups = {
+        "ray": ("ray",),
+        "tlc": ("tlc", *TELECOVER_GROUPS["tlc"]),
+        "pcb": ("pcb", *CALIBRATION_GROUPS["pcb"]),
+        "drk": ("drk",),
+        "trg": ("trg",),
+    }
+    dates = {}
+    for key, group in groups.items():
+        sources = {resolve_measurement(member, bounds, caller_info) for member in group}
+        starts = [bounds[source]["start_time"] for source in sources if "start_time" in bounds.get(source, {})]
+        ends = [bounds[source]["end_time"] for source in sources if "end_time" in bounds.get(source, {})]
+        if starts and ends:
+            start, end = min(starts), max(ends)
+            dates[key] = (start + (end - start) / 2).date()
+    return dates
+
+
+def export_report(caller_info, *, config_info=None, time_info=None):
     
     print('-----------------------------------------')
     print('Creating QA report...')
@@ -190,6 +227,21 @@ def export_report(caller_info):
     html_filepath = os.path.join(reports_folder, html_filename)
     docx_filepath = os.path.splitext(html_filepath)[0] + ".docx"
 
+    configuration_validity = cover_info = None
+    if config_info is not None:
+        bounds = _qa_measurement_bounds(time_info or {})
+        latest_end = max((entry["end_time"] for entry in bounds.values() if "end_time" in entry), default=None)
+        configuration_validity = {
+            "configuration_id": config_info.get("configuration_id"),
+            "configuration_name": config_info.get("configuration_name"),
+            "start_date": latest_end.date() if latest_end is not None else None,
+        }
+        cover_info = {
+            key: config_info.get(key)
+            for key in ("station_id", "station_name", "lidar_id", "version_id", "configuration_id")
+        }
+        cover_info["qa_dates"] = _cover_qa_dates(bounds, caller_info)
+
     export_html.QA_report(
         plots_folder=plots_folder,
         html_filepath=html_filepath,
@@ -197,6 +249,8 @@ def export_report(caller_info):
         export_all=False,
         export_docx=True,
         docx_filepath=docx_filepath,
+        configuration_validity=configuration_validity,
+        cover_info=cover_info,
     )
 
     return()

@@ -361,12 +361,14 @@ def multiply_y_values(sig, sig_err, coef):
 
 
 def get_normalization_factor(sig_1, sig_2, x_vals, region):
-    
-    mask = (x_vals >= region[0]) & (x_vals <= region[1])
-    
-    coef =  np.nanmean(sig_2[mask]) / np.nanmean(sig_1[mask])
-    
-    return coef
+    """Use paired samples in the half-open interval used by the Rayleigh fit scan."""
+    mask = (
+        (x_vals >= region[0]) & (x_vals < region[1])
+        & np.isfinite(sig_1) & np.isfinite(sig_2)
+    )
+    if not mask.any():
+        return np.nan
+    return np.mean(sig_2[mask]) / np.mean(sig_1[mask])
 
 def insert_nan_time_gaps(sig, dim="time", gap_factor=1.5):
     """
